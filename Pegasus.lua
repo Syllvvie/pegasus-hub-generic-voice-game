@@ -1,6 +1,6 @@
 
 --==================================================
--- PEGASUS HUB V10.9
+-- PEGASUS HUB V11.4
 -- Generic Voice Game
 --==================================================
 
@@ -53,7 +53,7 @@ local Locations = {
 -- ESTADOS
 --==================================================
 
-local fishingLocation = Locations[2].Orientacao
+local fishingLocation = nil
 local ligado = false
 local estado = "livre"
 local mousePressionado = false
@@ -1259,7 +1259,7 @@ botaoSell.MouseButton1Click:Connect(function()
     task.spawn(cicloVenda, true)
 end)
 local botaoSalvarPesca = criarBotao(abaFishing, "Save Fishing Location")
-local labelLocalPesca = titulo(abaFishing, "Fishing Location: Lake")
+local labelLocalPesca = titulo(abaFishing, "Fishing Location: Not Saved")
 botaoSalvarPesca.MouseButton1Click:Connect(function()
     if vendendo then return end
     local _, _, root = obterPersonagem()
@@ -1283,9 +1283,11 @@ local function alternarPesca()
             end
         end
         if not vara then warn("[PEGASUS] No fishing rod found"); return end
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
-        root.CFrame = fishingLocation
+        if fishingLocation then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            root.CFrame = fishingLocation
+        end
         if vara.Parent ~= char then humanoid:EquipTool(vara) end
     end
     ligado = not ligado
@@ -1418,14 +1420,23 @@ do
     local rarityEnglish = {Todas="All", Comum="Common", Incomum="Uncommon", Raro="Rare", ["Épico"]="Epic", ["Lendário"]="Legendary", ["Mítico"]="Mythic"}
     local filtro = 1
     local filtroBotao = criarBotao(pagina,"Rarity: All",30)
+    local viewerFrame = Instance.new("Frame")
+    viewerFrame.Size = UDim2.new(1,-12,0,170)
+    viewerFrame.BackgroundTransparency = 1
+    viewerFrame.ClipsDescendants = true
+    organizar(viewerFrame,pagina)
     local viewport = Instance.new("ViewportFrame")
-    viewport.Size = UDim2.new(1,-5,0,170)
+    viewport.Size = UDim2.new(1,-12,1,-8)
+    viewport.Position = UDim2.fromOffset(6,4)
+    viewport.BorderSizePixel = 0
+    viewport.Parent = viewerFrame
     viewport.BackgroundColor3 = CORES.painel
     viewport.Ambient = Color3.fromRGB(170,170,170)
     viewport.LightColor = Color3.new(1,1,1)
     viewport.LightDirection = Vector3.new(-1,-1,-1)
     arredondar(viewport,8)
-    organizar(viewport,pagina)
+    local controls = descricao(pagina,"Click to interact")
+    controls.Size = UDim2.new(1,-8,0,52)
     local mundo = Instance.new("WorldModel",viewport)
     local camera = Instance.new("Camera",viewport)
     camera.FieldOfView = 40
@@ -1433,13 +1444,32 @@ do
     local nome = titulo(pagina,"Select a fish")
     local info = descricao(pagina,"")
     info.Size = UDim2.new(1,-8,0,76)
-    local anterior = criarBotao(pagina,"Previous",30)
-    local proximo = criarBotao(pagina,"Next",30)
+    local function viewerButton(symbol, position, anchor)
+        local button = Instance.new("TextButton")
+        button.Size = UDim2.fromOffset(30,30)
+        button.Position = position
+        button.AnchorPoint = anchor
+        button.BackgroundColor3 = CORES.botao
+        button.BackgroundTransparency = 0.15
+        button.TextColor3 = CORES.texto
+        button.Font = Enum.Font.GothamBold
+        button.TextSize = 21
+        button.Text = symbol
+        button.ZIndex = viewport.ZIndex + 2
+        button.Parent = viewerFrame
+        button.Active = true
+        arredondar(button,7)
+        return button
+    end
+    local anterior = viewerButton("‹", UDim2.new(0,16,0.5,0), Vector2.new(0,0.5))
+    local proximo = viewerButton("›", UDim2.new(1,-16,0.5,0), Vector2.new(1,0.5))
     local rotacao = true
-    local girar = criarBotao(pagina,"Auto Rotate: ON",30)
-    atualizarBotao(girar,"Auto Rotate",rotacao)
-    local controls = descricao(pagina,"Left drag: Rotate | Right drag: Pan\nScroll: Zoom | Double-click: Reset")
-    controls.Size = UDim2.new(1,-8,0,34)
+    local girar = viewerButton("↻", UDim2.new(1,-16,0,12), Vector2.new(1,0))
+    local function updateRotateIcon()
+        girar.BackgroundColor3 = rotacao and CORES.roxo or CORES.botao
+        girar.TextColor3 = rotacao and CORES.texto or CORES.cinza
+    end
+    updateRotateIcon()
     viewport.Active = true
     local pasta = Pesca:FindFirstChild("Modelos")
     local englishFish = {
@@ -1538,8 +1568,15 @@ do
     filtroBotao.MouseButton1Click:Connect(function() filtro=filtro%#raridades+1; filtroBotao.Text="Rarity: "..rarityEnglish[raridades[filtro]]; filtrar() end)
     anterior.MouseButton1Click:Connect(function() if #filtrados>0 then indice=(indice-2)%#filtrados+1; mostrar() end end)
     proximo.MouseButton1Click:Connect(function() if #filtrados>0 then indice=indice%#filtrados+1; mostrar() end end)
-    girar.MouseButton1Click:Connect(function() rotacao=not rotacao; atualizarBotao(girar,"Auto Rotate",rotacao) end)
+    girar.MouseButton1Click:Connect(function() rotacao=not rotacao; updateRotateIcon() end)
     local hover, drag, lastClick, lastPosition = false, nil, 0, nil
+    local focused = false
+    local focusStroke = Instance.new("UIStroke", viewport)
+    focusStroke.Color = CORES.roxo
+    focusStroke.Thickness = 2
+    focusStroke.Enabled = false
+    controls.Text = "Click to interact"
+    controls.Size = UDim2.new(1,-8,0,52)
     local previousScrolling = true
     local locked = false
     local connections = {}
@@ -1556,19 +1593,40 @@ do
     local function unlockScroll()
         if locked then pagina.ScrollingEnabled = previousScrolling; locked = false end
     end
-    viewport.MouseEnter:Connect(function()
-        hover = true
-        if visible() then lockScroll() end
-    end)
-    viewport.MouseLeave:Connect(function()
-        hover = false
-        if not drag then unlockScroll() end
-    end)
+    local function setFocus(value)
+        focused = value
+        focusStroke.Enabled = value
+        controls.Text = value and "Left drag: Rotate | Right drag: Pan\nScroll: Zoom | Double-click: Reset\nClick outside or press ESC to exit" or "Click to interact"
+        if value then lockScroll() else
+            drag = nil; lastClick = 0; lastPosition = nil; unlockScroll()
+        end
+    end
+    viewport.MouseEnter:Connect(function() hover = true end)
+    viewport.MouseLeave:Connect(function() hover = false end)
     local dragPosition
     table.insert(connections, UserInputService.InputBegan:Connect(function(input)
-        if not visible() or not modelo or not hover then return end
+        if input.KeyCode == Enum.KeyCode.Escape then setFocus(false); return end
+        if not visible() then setFocus(false); return end
         local kind = input.UserInputType
         if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.MouseButton2 then return end
+        -- Use the GUI hit-test coordinate space, not a manually shifted cursor.
+        local pointer = UserInputService:GetMouseLocation()
+        local inset = GuiService:GetGuiInset()
+        local hit = PlayerGui:GetGuiObjectsAtPosition(pointer.X-inset.X, pointer.Y-inset.Y)
+        local onViewport = false
+        for _, obj in ipairs(hit) do
+            if obj == anterior or obj == proximo or obj == girar then
+                drag = nil
+                return
+            end
+            if obj == viewport then onViewport = true; break end
+            if obj:IsA("GuiButton") then break end
+        end
+        if not onViewport or not modelo then setFocus(false); return end
+        if not focused then
+            if kind == Enum.UserInputType.MouseButton1 then setFocus(true) end
+            return
+        end
         if kind == Enum.UserInputType.MouseButton1 then
             local now = os.clock()
             if lastPosition and now-lastClick < 0.32 and (input.Position-lastPosition).Magnitude < 8 then
@@ -1581,7 +1639,7 @@ do
         lockScroll()
     end))
     table.insert(connections, UserInputService.InputChanged:Connect(function(input)
-        if not visible() or not modelo then return end
+        if not visible() or not modelo or not focused then return end
         if input.UserInputType == Enum.UserInputType.MouseWheel and hover then
             zoom = math.clamp(zoom*math.exp(-input.Position.Z*0.18),0.35,4)
             atualizarCamera()
@@ -1590,20 +1648,18 @@ do
     table.insert(connections, UserInputService.InputEnded:Connect(function(input)
         if input.UserInputType == drag then
             drag = nil
-            if not hover then unlockScroll() end
         end
     end))
     table.insert(connections, UserInputService.WindowFocusReleased:Connect(function()
-        drag = nil; hover = false; unlockScroll()
+        hover = false; setFocus(false)
     end))
     table.insert(connections, RunService.RenderStepped:Connect(function(dt)
         if not visible() then
-            drag = nil; hover = false; unlockScroll(); return
+            hover = false; setFocus(false); return
         end
         if drag then
             if not UserInputService:IsMouseButtonPressed(drag) then
                 drag = nil; dragPosition = nil
-                if not hover then unlockScroll() end
             else
                 local position = UserInputService:GetMouseLocation()
                 local delta = position - (dragPosition or position)
@@ -1621,11 +1677,12 @@ do
                 end
             end
         end
-        if modelo and rotacao and not drag and not hover then
+        if modelo and rotacao and not drag and not focused then
             angulo=(angulo+dt*0.65)%(2*math.pi); atualizarCamera()
         end
     end))
     gui.Destroying:Connect(function()
+        setFocus(false)
         for _, connection in ipairs(connections) do connection:Disconnect() end
     end)
     filtrar()
@@ -1803,7 +1860,7 @@ rodape.Size = UDim2.new(1, 0, 0, 30)
 rodape.Position = UDim2.new(0, 0, 1, -30)
 rodape.BackgroundColor3 = CORES.painel
 rodape.BorderSizePixel = 0
-rodape.Text = "PEGASUS HUB V10.9 | RightShift"
+rodape.Text = "PEGASUS HUB V11.4 | RightShift"
 rodape.TextColor3 = CORES.cinza
 rodape.Font = Enum.Font.Gotham
 rodape.TextSize = 11
@@ -1867,12 +1924,10 @@ UserInputService.InputChanged:Connect(function(input)
 
         local delta = input.Position - inicioMouse
 
-        principal.Position = UDim2.new(
-            inicioPosicao.X.Scale,
-            inicioPosicao.X.Offset + delta.X,
-            inicioPosicao.Y.Scale,
-            inicioPosicao.Y.Offset + delta.Y
-        )
+        local bounds = gui.AbsoluteSize
+        local x = inicioPosicao.X.Scale*bounds.X + inicioPosicao.X.Offset + delta.X
+        local y = inicioPosicao.Y.Scale*bounds.Y + inicioPosicao.Y.Offset + delta.Y
+        principal.Position = UDim2.fromOffset(math.clamp(x,0,math.max(0,bounds.X-principal.AbsoluteSize.X)), math.clamp(y,0,math.max(0,bounds.Y-principal.AbsoluteSize.Y)))
     end
 end)
 
@@ -1999,7 +2054,7 @@ end)
 selecionarAba("General")
 
 print("======================================")
-print("PEGASUS HUB V10.9")
+print("PEGASUS HUB V11.4")
 print("Generic Voice Game")
 print("Script carregado!")
 print("K - Auto Fishing")
