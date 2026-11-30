@@ -1,6 +1,6 @@
 
 --==================================================
--- PEGASUS HUB V10.4
+-- PEGASUS HUB V10.9
 -- Generic Voice Game
 --==================================================
 
@@ -41,15 +41,12 @@ local INTERVALO_MOUSE = 0.08
 -- Adicione novos locais nesta tabela
 --==================================================
 
-local arenaSpawn = Vector3.new(-118.484138, 3.577692, -0.066616)
-local arenaEntry = Vector3.new(-159.985001, 4.188278, 0)
 local Locations = {
     {
-        Nome = "Topo Escada Espiral",
+        Nome = "Top of Spiral Staircase",
         Posicao = Vector3.new(170, 5100, 5)
     },
-    { Nome = "Lago", Posicao = Vector3.new(85.7377472, 3.1899991, 52.333786), Orientacao = CFrame.new(85.7377472, 3.1899991, 52.333786, -0.996407866, -7.94384434e-08, 0.0846837088, -8.35050216e-08, 1, -4.44786821e-08, -0.0846837088, -5.13904261e-08, -0.996407866) },
-    { Nome = "Arena", Posicao = arenaSpawn }
+    { Nome = "Lake", Posicao = Vector3.new(85.7377472, 3.1899991, 52.333786), Orientacao = CFrame.new(85.7377472, 3.1899991, 52.333786, -0.996407866, -7.94384434e-08, 0.0846837088, -8.35050216e-08, 1, -4.44786821e-08, -0.0846837088, -5.13904261e-08, -0.996407866) },
 }
 
 --==================================================
@@ -58,7 +55,6 @@ local Locations = {
 
 local fishingLocation = Locations[2].Orientacao
 local ligado = false
-local combateAtivo = false
 local estado = "livre"
 local mousePressionado = false
 
@@ -91,7 +87,7 @@ local vendaManual = false
 local cestoAtual = nil
 local vendas = 0
 local totalVendido = 0
-local statusVenda = "Aguardando consulta"
+local statusVenda = "Waiting for inventory check"
 local proximaConsulta = 0
 local autoTreasure = false
 local bauCompleto = false
@@ -453,7 +449,7 @@ end)
 --==================================================
 
 local ultimoAFK = 0
-local statusAFK = "Aguardando"
+local statusAFK = "Waiting"
 local function executarAFK()
     if not antiAFK or vendendo or mousePressionado or UserInputService:GetFocusedTextBox() then return end
     if os.clock() - ultimoAFK < 60 then return end
@@ -472,9 +468,9 @@ local function executarAFK()
     end
     if ok then
         eventosAFK += 1
-        statusAFK = "Entrada enviada"
+        statusAFK = "Input sent"
     else
-        statusAFK = "Falha (ver console)"
+        statusAFK = "Failed (see console)"
         warn("[PEGASUS] Anti-AFK: " .. tostring(erro))
     end
 end
@@ -505,7 +501,7 @@ end
 -- AUTO SELL: consulta e venda pelo fluxo identificado em PescaTelas
 local consultandoCesto = false
 local function consultarCesto(tentativas)
-    if consultandoCesto then error("Consulta do cesto em andamento") end
+    if consultandoCesto then error("Basket check already running") end
     consultandoCesto = true
     local ok, dados = pcall(function()
         for i = 1, tentativas or 1 do
@@ -515,7 +511,7 @@ local function consultarCesto(tentativas)
             end
             if i < (tentativas or 1) then task.wait(0.6) end
         end
-        error("Dados do cesto indisponiveis")
+        error("Basket data unavailable")
     end)
     consultandoCesto = false
     if not ok then error(dados) end
@@ -554,7 +550,7 @@ end
 local function aguardarVenda(fn, segundos, erro)
     local limite = os.clock() + segundos
     repeat
-        if not vendaManual and not autoSell then error("Venda cancelada") end
+        if not vendaManual and not autoSell then error("Sale cancelled") end
         local resultado = fn()
         if resultado then return resultado end
         task.wait(0.15)
@@ -562,7 +558,7 @@ local function aguardarVenda(fn, segundos, erro)
     error(erro)
 end
 local function clicarVenda(botao, esperado)
-    if not botao or botaoVendaVisivel(esperado) ~= botao then error("Botao incorreto: " .. esperado) end
+    if not botao or botaoVendaVisivel(esperado) ~= botao then error("Incorrect button: " .. esperado) end
     local pos = botao.AbsolutePosition + botao.AbsoluteSize / 2
     -- Hit testing uses GUI coordinates; input may use the inset-adjusted origin.
     local x, y = math.floor(pos.X + 0.5), math.floor(pos.Y + 0.5)
@@ -573,14 +569,14 @@ local function clicarVenda(botao, esperado)
         local pai = objeto:FindFirstAncestorWhichIsA("GuiButton")
         if pai then primeiro = pai; break end
     end
-    if primeiro ~= botao then error("Clique bloqueado ou alvo incorreto: " .. esperado) end
+    if primeiro ~= botao then error("Click blocked or incorrect target: " .. esperado) end
     local inset = GuiService:GetGuiInset()
     local ix = math.floor(x + inset.X + 0.5)
     local iy = math.floor(y + inset.Y + 0.5)
     print(string.format("[PEGASUS] %s | GUI %d,%d | inset %s | entrada %d,%d", esperado, x, y, tostring(inset), ix, iy))
     VirtualInputManager:SendMouseMoveEvent(ix, iy, game)
     task.wait(0.15)
-    if botaoVendaVisivel(esperado) ~= botao then error("Menu mudou antes do clique") end
+    if botaoVendaVisivel(esperado) ~= botao then error("Menu changed before click") end
     VirtualInputManager:SendMouseButtonEvent(ix, iy, 0, true, game, 0)
     task.wait(0.12)
     VirtualInputManager:SendMouseButtonEvent(ix, iy, 0, false, game, 0)
@@ -590,88 +586,88 @@ local function cicloVenda(manual)
     local char, humanoid, root = obterPersonagem()
     local origem, hub, hubOrdem, varaSalva
     local ok, motivo = pcall(function()
-        statusVenda = "Verificando cesto"
-        aguardarVenda(function() return not consultandoCesto end, 8, "Consulta anterior ainda em andamento")
+        statusVenda = "Checking basket"
+        aguardarVenda(function() return not consultandoCesto end, 8, "Previous check still running")
         local quantidade = consultarCesto(10)
-        if quantidade == 0 then statusVenda = "Cesto vazio"; return end
+        if quantidade == 0 then statusVenda = "Empty basket"; return end
         if not manual and quantidade < Config.MAXIMO_NO_CESTO then
-            statusVenda = "Aguardando cesto cheio"
+            statusVenda = "Waiting for full basket"
             return
         end
         if not manual and not autoSell then return end
-        if not root or not humanoid or humanoid.Health <= 0 or flyAtivo then error("Personagem indisponivel ou Fly ativo") end
+        if not root or not humanoid or humanoid.Health <= 0 or flyAtivo then error("Character unavailable or Fly enabled") end
         local barraca = workspace:FindFirstChild("BarracaDePesca")
         local conversa = barraca and barraca:FindFirstChild("Conversa")
         local prompt = conversa and conversa:FindFirstChildOfClass("ProximityPrompt")
-        if not prompt or not conversa:IsA("BasePart") then error("Prompt do Juca nao encontrado") end
+        if not prompt or not conversa:IsA("BasePart") then error("Juca prompt not found") end
         origem = root.CFrame
         resetarControle()
         varaSalva = pegarVara()
         if varaSalva then
-            statusVenda = "Guardando vara"
+            statusVenda = "Unequipping rod"
             humanoid:UnequipTools()
             aguardarVenda(function()
                 return Player.Character == char and not pegarVara()
-            end, 4, "Nao foi possivel guardar a vara")
+            end, 4, "Could not unequip rod")
             task.wait(0.5)
         end
-        statusVenda = "Indo ao Juca"
+        statusVenda = "Going to Juca"
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         root.CFrame = conversa.CFrame * CFrame.new(0, 0, -4) + Vector3.new(0, 2, 0)
         task.wait(1.5)
         aguardarVenda(function()
             return Player.Character == char and humanoid.Health > 0 and (root.Position-conversa.Position).Magnitude <= prompt.MaxActivationDistance
-        end, 4, "Fora do alcance do Juca")
-        statusVenda = "Iniciando conversa"
+        end, 4, "Out of Juca range")
+        statusVenda = "Starting conversation"
         if not botaoVendaVisivel("Vender o inventário de peixes") then
-            aguardarVenda(function() return prompt.Enabled end, 3, "Prompt desabilitado")
+            aguardarVenda(function() return prompt.Enabled end, 3, "Prompt disabled")
             VirtualInputManager:SendKeyEvent(true, prompt.KeyboardKeyCode, false, game)
             task.wait(math.max(0.2, prompt.HoldDuration + 0.15))
             VirtualInputManager:SendKeyEvent(false, prompt.KeyboardKeyCode, false, game)
         end
-        local opcao = aguardarVenda(function() return botaoVendaVisivel("Vender o inventário de peixes") end, 8, "Menu do Juca nao abriu")
+        local opcao = aguardarVenda(function() return botaoVendaVisivel("Vender o inventário de peixes") end, 8, "Juca menu did not open")
         hub = PlayerGui:FindFirstChild("PEGASUS_HUB")
         if hub then hubOrdem = hub.DisplayOrder; hub.DisplayOrder = 11 end
         task.wait(0.25)
-        statusVenda = "Solicitando proposta"
+        statusVenda = "Requesting offer"
         clicarVenda(opcao, "Vender o inventário de peixes")
         local confirmar = aguardarVenda(function()
             local b = botaoVendaVisivel("Vender tudo")
             if b and botaoVendaVisivel("Agora não") and not botaoVendaVisivel("Vender o inventário de peixes") then
                 return b
             end
-        end, 8, "Proposta nao apareceu")
-        statusVenda = "Aguardando confirmacao"
+        end, 8, "Offer did not appear")
+        statusVenda = "Waiting for confirmation"
         task.wait(0.8)
         if botaoVendaVisivel("Vender tudo") ~= confirmar or not botaoVendaVisivel("Agora não") then
-            error("Menu de confirmacao mudou")
+            error("Confirmation menu changed")
         end
-        statusVenda = "Confirmando venda"
+        statusVenda = "Confirming sale"
         clicarVenda(confirmar, "Vender tudo")
-        statusVenda = "Verificando saldo e cesto"
+        statusVenda = "Checking balance and basket"
         local mensagem = aguardarVenda(function()
             return mensagemVenda("Negócio fechado!")
-        end, 15, "Venda nao confirmada pelo Juca")
+        end, 15, "Sale not confirmed by Juca")
         local valor = mensagem:match("Aqui estão ([%d%.]+) moedas")
         vendas += 1
         if valor then totalVendido += tonumber((valor:gsub("%.", ""))) or 0 end
         cestoAtual = nil
         local confirmado, restante = pcall(consultarCesto, 5)
         if not confirmado then
-            warn("[PEGASUS] Venda confirmada; aguardando atualizacao do cesto")
+            warn("[PEGASUS] Sale confirmed; waiting for basket update")
         elseif restante ~= 0 then
-            warn("[PEGASUS] Venda confirmada; cesto ainda informa " .. tostring(restante))
+            warn("[PEGASUS] Sale confirmed; basket still reports " .. tostring(restante))
         end
         local fechar = botaoVendaVisivel("Tchau!")
         if fechar then
             local fechou, erroFechar = pcall(clicarVenda, fechar, "Tchau!")
-            if not fechou then warn("[PEGASUS] Venda concluida; falha ao fechar: " .. tostring(erroFechar)) end
+            if not fechou then warn("[PEGASUS] Sale completed; failed to close: " .. tostring(erroFechar)) end
         end
-        statusVenda = "Venda concluida"
+        statusVenda = "Sale completed"
     end)
     if not ok then
-        statusVenda = "Falha: " .. tostring(motivo)
+        statusVenda = "Error: " .. tostring(motivo)
         warn("[PEGASUS] " .. statusVenda)
         task.wait(5)
     end
@@ -685,18 +681,18 @@ local function cicloVenda(manual)
         local restaurou, erroVara = pcall(function()
             local mochila = Player:FindFirstChildOfClass("Backpack")
             if varaSalva.Parent == char then return end
-            if not mochila or varaSalva.Parent ~= mochila then error("Vara original indisponivel") end
+            if not mochila or varaSalva.Parent ~= mochila then error("Original rod unavailable") end
             humanoid:EquipTool(varaSalva)
             task.wait(0.5)
-            if varaSalva.Parent ~= char then error("Vara nao reequipada") end
+            if varaSalva.Parent ~= char then error("Rod not re-equipped") end
         end)
         if not restaurou then
-            warn("[PEGASUS] Falha ao reequipar: " .. tostring(erroVara))
-            if ok then statusVenda = statusVenda .. " | Re equipe a vara" end
+            warn("[PEGASUS] Failed to re-equip: " .. tostring(erroVara))
+            if ok then statusVenda = statusVenda .. " | Re-equip the rod" end
         end
     end
     if not ok then
-        statusVenda = "Falha: " .. tostring(motivo)
+        statusVenda = "Error: " .. tostring(motivo)
         warn("[PEGASUS] " .. statusVenda)
     end
     proximaConsulta = os.clock() + (ok and 2 or 30)
@@ -1102,7 +1098,6 @@ local abaFishing = criarAba("Fishing", 2)
 local abaPlayer = criarAba("Player", 3)
 local abaLocations = criarAba("Teleport Locations", 4)
 local abaPlayers = criarAba("Teleport Players", 5)
-local abaCombat = criarAba("Combat", 6)
 
 --==================================================
 -- COMPONENTES DA INTERFACE
@@ -1254,27 +1249,27 @@ botaoVenda.MouseButton1Click:Connect(function()
 end)
 local botaoSell = criarBotao(abaFishing, "Sell Inventory")
 botaoSell.MouseButton1Click:Connect(function()
-    if vendendo or combateAtivo then return end
+    if vendendo then return end
     if ligado and estado ~= "livre" then
         vendaManual = true
-        statusVenda = "Venda manual na fila"
+        statusVenda = "Manual sale queued"
         return
     end
     vendendo = true
     task.spawn(cicloVenda, true)
 end)
 local botaoSalvarPesca = criarBotao(abaFishing, "Save Fishing Location")
-local labelLocalPesca = titulo(abaFishing, "Local de pesca: Lago")
+local labelLocalPesca = titulo(abaFishing, "Fishing Location: Lake")
 botaoSalvarPesca.MouseButton1Click:Connect(function()
     if vendendo then return end
     local _, _, root = obterPersonagem()
     if not root then return end
     fishingLocation = root.CFrame
-    labelLocalPesca.Text = "Local de pesca: Salvo"
+    labelLocalPesca.Text = "Fishing Location: Saved"
 end)
-local labelCesto = titulo(abaFishing, "Cesto: --/" .. Config.MAXIMO_NO_CESTO)
+local labelCesto = titulo(abaFishing, "Basket: --/" .. Config.MAXIMO_NO_CESTO)
 local function alternarPesca()
-    if vendendo or combateAtivo then return end
+    if vendendo then return end
     if not ligado then
         local char, humanoid, root = obterPersonagem()
         if not char or not humanoid or not root or humanoid.Health <= 0 or flyAtivo then return end
@@ -1287,7 +1282,7 @@ local function alternarPesca()
                 end
             end
         end
-        if not vara then warn("[PEGASUS] Nenhuma vara encontrada"); return end
+        if not vara then warn("[PEGASUS] No fishing rod found"); return end
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         root.CFrame = fishingLocation
@@ -1329,12 +1324,12 @@ atualizarBotao(
 )
 
 local nomesEstados = {
-    livre = "Preparando pesca",
-    carregando = "Carregando vara",
-    espera = "Aguardando peixe",
-    fisgando = "Fisgando peixe",
-    luta = "Capturando peixe",
-    mostrando = "Peixe capturado"
+    livre = "Preparing to fish",
+    carregando = "Charging rod",
+    espera = "Waiting for fish",
+    fisgando = "Hooking fish",
+    luta = "Catching fish",
+    mostrando = "Fish caught"
 }
 
 --==================================================
@@ -1354,7 +1349,6 @@ local botaoSpeed = criarBotao(
 )
 
 local function alternarFly()
-    if combateAtivo then return end
     if flyAtivo then
         pararFly()
     else
@@ -1405,76 +1399,236 @@ criarInput(
     end
 )
 
--- ABA COMBAT: PvP autorizado, participacao autorizada pelo servidor.
+-- ABA FISH VIEWER (visualizacao local)
 do
-    titulo(abaCombat, "Combat PvP")
-    local botao = criarBotao(abaCombat, "Auto PvP [J]: OFF")
-    local delay = 0.35
-    local function alternar()
-        if vendendo or vendaManual or flyAtivo then return end
-        if not combateAtivo and ligado then alternarPesca() end
-        combateAtivo = not combateAtivo
-        atualizarBotao(botao, "Auto PvP [J]", combateAtivo)
-        if not combateAtivo then
-            local _, h, r = obterPersonagem()
-            if h and r then h:MoveTo(r.Position) end
-
+    local pagina = abaFishing
+    titulo(pagina, "Fish Viewer")
+    local busca = Instance.new("TextBox")
+    busca.Size = UDim2.new(1,-5,0,32)
+    busca.BackgroundColor3 = CORES.painel
+    busca.TextColor3 = CORES.texto
+    busca.PlaceholderText = "Search fish..."
+    busca.Text = ""
+    busca.ClearTextOnFocus = false
+    busca.Font = Enum.Font.Gotham
+    busca.TextSize = 13
+    arredondar(busca,7)
+    organizar(busca,pagina)
+    local raridades = {"Todas","Comum","Incomum","Raro","Épico","Lendário","Mítico"}
+    local rarityEnglish = {Todas="All", Comum="Common", Incomum="Uncommon", Raro="Rare", ["Épico"]="Epic", ["Lendário"]="Legendary", ["Mítico"]="Mythic"}
+    local filtro = 1
+    local filtroBotao = criarBotao(pagina,"Rarity: All",30)
+    local viewport = Instance.new("ViewportFrame")
+    viewport.Size = UDim2.new(1,-5,0,170)
+    viewport.BackgroundColor3 = CORES.painel
+    viewport.Ambient = Color3.fromRGB(170,170,170)
+    viewport.LightColor = Color3.new(1,1,1)
+    viewport.LightDirection = Vector3.new(-1,-1,-1)
+    arredondar(viewport,8)
+    organizar(viewport,pagina)
+    local mundo = Instance.new("WorldModel",viewport)
+    local camera = Instance.new("Camera",viewport)
+    camera.FieldOfView = 40
+    viewport.CurrentCamera = camera
+    local nome = titulo(pagina,"Select a fish")
+    local info = descricao(pagina,"")
+    info.Size = UDim2.new(1,-8,0,76)
+    local anterior = criarBotao(pagina,"Previous",30)
+    local proximo = criarBotao(pagina,"Next",30)
+    local rotacao = true
+    local girar = criarBotao(pagina,"Auto Rotate: ON",30)
+    atualizarBotao(girar,"Auto Rotate",rotacao)
+    local controls = descricao(pagina,"Left drag: Rotate | Right drag: Pan\nScroll: Zoom | Double-click: Reset")
+    controls.Size = UDim2.new(1,-8,0,34)
+    viewport.Active = true
+    local pasta = Pesca:FindFirstChild("Modelos")
+    local englishFish = {
+        ["Tilápia"] = {"Tilapia", "Calm until it feels the hook."},
+        ["Carpa"] = {"Carp", "Roots around the bottom all day."},
+        ["Traíra"] = {"Wolf Fish", "Waits quietly and strikes suddenly."},
+        ["Bagre-africano"] = {"African Catfish", "Also called catfish because of its whiskers."},
+        ["Piranha"] = {"Piranha", "Watch your fingers."},
+        ["Truta-arco-íris"] = {"Rainbow Trout", "Jumps as if the water were hot."},
+        ["Peixe-dourado"] = {"Goldfish", "Someone released it from an aquarium."},
+        ["Tucunaré"] = {"Peacock Bass", "The feistiest fish in the lake."},
+        ["Pintado"] = {"Spotted Catfish", "Marked like a map of the river."},
+        ["Pirarucu"] = {"Arapaima", "The giant of freshwater."},
+        ["Lambari"] = {"Lambari", "Small, fast and always hungry."},
+        ["Piaba"] = {"Piaba", "Swims in schools near the shore."},
+        ["Cará"] = {"Cichlid", "Protects its young inside its mouth."},
+        ["Mandi"] = {"Mandi Catfish", "Its fin spines hurt!"},
+        ["Cascudo"] = {"Pleco", "Clings to rocks with its sucker mouth."},
+        ["Bota Velha"] = {"Old Boot", "Someone lost a foot... or rather, a boot."},
+        ["Curimbatá"] = {"Curimbata", "Swims upriver in huge schools."},
+        ["Piau"] = {"Piau", "Three black spots on each side."},
+        ["Jundiá"] = {"Silver Catfish", "Long whiskers and nocturnal habits."},
+        ["Muçum"] = {"Swamp Eel", "Breathes air and hides in mud."},
+        ["Pacu"] = {"Pacu", "Has teeth like ours."},
+        ["Tigre-d'água"] = {"Water Turtle", "Basks on rocks and dives quickly."},
+        ["Dourado"] = {"Golden Dorado", "King of the river: jumps and fights hard."},
+        ["Matrinxã"] = {"Matrinxa", "Eats fruit that falls into the water."},
+        ["Pirapitinga"] = {"Pirapitinga", "A relative of the pacu with a red chest."},
+        ["Arraia"] = {"Freshwater Stingray", "Hides in sand. Watch out for the stinger!"},
+        ["Sucuri"] = {"Anaconda", "Still a baby... for now."},
+        ["Jaú"] = {"Jau Catfish", "Giant catfish living in deep pools."},
+        ["Poraquê"] = {"Electric Eel", "It shocks! Hold tight."},
+        ["Jacaré-de-papo-amarelo"] = {"Broad-snouted Caiman", "Yellow throat and plenty of patience."},
+        ["Aruanã"] = {"Arowana", "Leaps out of the water to catch insects."},
+        ["Piraíba"] = {"Piraiba Catfish", "The largest catfish in the river. Pulls like a boat."},
+        ["Boto-cor-de-rosa"] = {"Pink River Dolphin", "They say it turns human on festive nights."},
+        ["Jacaré-açu Ancião"] = {"Ancient Black Caiman", "Old, enormous and covered in scars."},
+        ["Rainha do Lago"] = {"Queen of the Lake", "Carries the hook of an old story in the corner of its mouth."},
+        ["Serpente da Lagoa"] = {"Lagoon Serpent", "Nobody knows where it came from. Its eyes glow in the dark."},
+    }
+    local catalogo, filtrados = {}, {}
+    local indice, angulo, zoom, distancia = 1,0,1,5
+    local elevacao = math.atan(0.18)
+    local centro = Vector3.zero
+    local modelo
+    for _, peixe in pairs(Config.PEIXES or {}) do
+        if type(peixe)=="table" and peixe.modelo then table.insert(catalogo,peixe) end
+    end
+    table.sort(catalogo,function(a,b) return (a.ordem or 999)<(b.ordem or 999) end)
+    local function atualizarCamera()
+        local raio = distancia*zoom
+        local offset = Vector3.new(math.sin(angulo)*math.cos(elevacao),math.sin(elevacao),math.cos(angulo)*math.cos(elevacao))*raio
+        camera.CFrame = CFrame.lookAt(centro+offset,centro)
+    end
+    local function resetCamera()
+        angulo, elevacao, zoom, centro = math.pi/4, math.atan(0.18), 1, Vector3.zero
+        atualizarCamera()
+    end
+    local function mostrar()
+        mundo:ClearAllChildren()
+        modelo = nil
+        local peixe = filtrados[indice]
+        if not peixe then nome.Text="No fish found"; info.Text=""; return end
+        local translated = englishFish[peixe.nome]
+        nome.Text = string.format("%s (%d/%d)",translated and translated[1] or peixe.nome,indice,#filtrados)
+        local rar = Config.RARIDADE and Config.RARIDADE[peixe.raridade]
+        nome.TextColor3 = rar and rar.cor or CORES.claro
+        info.Text = string.format("%s | %s–%s cm | %s coins/kg\nEstimated max weight: %.1f kg\n%s",rarityEnglish[peixe.raridade] or peixe.raridade,tostring(peixe.min),tostring(peixe.max),tostring(peixe.precoKg),(peixe.max or 0)*(peixe.gramasPorCm or 0)/1000,translated and translated[2] or peixe.descricao or "")
+        local original = pasta and pasta:FindFirstChild(peixe.modelo)
+        if not original then info.Text ..= "\nModel unavailable"; return end
+        local ok, erro = pcall(function()
+            local copia = original:Clone()
+            if not copia then error("Model cannot be cloned") end
+            modelo = Instance.new("Model",mundo)
+            copia.Parent = modelo
+            for _, obj in ipairs(modelo:GetDescendants()) do
+                if obj:IsA("LuaSourceContainer") then obj:Destroy()
+                elseif obj:IsA("BasePart") then obj.Anchored=true; obj.CanCollide=false end
+            end
+            local cf, size = modelo:GetBoundingBox()
+            modelo:PivotTo(CFrame.new(-cf.Position)*modelo:GetPivot())
+            distancia = math.max(size.Magnitude,0.1)/(2*math.tan(math.rad(20)))*1.25
+            resetCamera()
+        end)
+        if not ok then mundo:ClearAllChildren(); modelo=nil; info.Text ..= "\nPreview failed"; warn(erro) end
+    end
+    local function filtrar()
+        filtrados={}
+        local termo=busca.Text:lower()
+        for _, peixe in ipairs(catalogo) do
+            if (filtro==1 or peixe.raridade==raridades[filtro]) and (peixe.nome:lower():find(termo,1,true) or peixe.modelo:lower():find(termo,1,true) or (englishFish[peixe.nome] and englishFish[peixe.nome][1]:lower():find(termo,1,true))) then table.insert(filtrados,peixe) end
+        end
+        indice=1; mostrar()
+    end
+    busca:GetPropertyChangedSignal("Text"):Connect(filtrar)
+    filtroBotao.MouseButton1Click:Connect(function() filtro=filtro%#raridades+1; filtroBotao.Text="Rarity: "..rarityEnglish[raridades[filtro]]; filtrar() end)
+    anterior.MouseButton1Click:Connect(function() if #filtrados>0 then indice=(indice-2)%#filtrados+1; mostrar() end end)
+    proximo.MouseButton1Click:Connect(function() if #filtrados>0 then indice=indice%#filtrados+1; mostrar() end end)
+    girar.MouseButton1Click:Connect(function() rotacao=not rotacao; atualizarBotao(girar,"Auto Rotate",rotacao) end)
+    local hover, drag, lastClick, lastPosition = false, nil, 0, nil
+    local previousScrolling = true
+    local locked = false
+    local connections = {}
+    local function visible()
+        return gui.Parent and gui.Enabled and pagina.Visible and area.Visible and principal.Visible
+    end
+    local function lockScroll()
+        if not locked then
+            previousScrolling = pagina.ScrollingEnabled
+            pagina.ScrollingEnabled = false
+            locked = true
         end
     end
-    atualizarBotao(botao, "Auto PvP [J]", false)
-    botao.MouseButton1Click:Connect(alternar)
-    UserInputService.InputBegan:Connect(function(input, processed)
-        if not processed and not UserInputService:GetFocusedTextBox() and input.KeyCode == Enum.KeyCode.J then alternar() end
+    local function unlockScroll()
+        if locked then pagina.ScrollingEnabled = previousScrolling; locked = false end
+    end
+    viewport.MouseEnter:Connect(function()
+        hover = true
+        if visible() then lockScroll() end
     end)
-    task.spawn(function()
-        while gui.Parent do
-            task.wait(delay)
-            if combateAtivo then
-                local arena = workspace:FindFirstChild("ArenaDeEspadas")
-                local zona = arena and arena:FindFirstChild("Zona")
-                local c, h, r = obterPersonagem()
-                if zona and zona:IsA("BasePart") and h and r and h.Health > 0 then
-                    local function dentro(p)
-                        local q = zona.CFrame:PointToObjectSpace(p)
-                        local b = zona.Size / 2
-                        return math.abs(q.X)<=b.X and math.abs(q.Y)<=b.Y and math.abs(q.Z)<=b.Z
-                    end
-                    if not dentro(r.Position) then
-
-                        h:MoveTo(r.Position)
-                        r.AssemblyLinearVelocity = Vector3.zero
-                        r.AssemblyAngularVelocity = Vector3.zero
-                        r.CFrame = CFrame.new(arenaEntry)
+    viewport.MouseLeave:Connect(function()
+        hover = false
+        if not drag then unlockScroll() end
+    end)
+    local dragPosition
+    table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+        if not visible() or not modelo or not hover then return end
+        local kind = input.UserInputType
+        if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.MouseButton2 then return end
+        if kind == Enum.UserInputType.MouseButton1 then
+            local now = os.clock()
+            if lastPosition and now-lastClick < 0.32 and (input.Position-lastPosition).Magnitude < 8 then
+                resetCamera(); lastClick = 0; lastPosition = nil; return
+            end
+            lastClick, lastPosition = now, input.Position
+        end
+        drag = kind
+        dragPosition = UserInputService:GetMouseLocation()
+        lockScroll()
+    end))
+    table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+        if not visible() or not modelo then return end
+        if input.UserInputType == Enum.UserInputType.MouseWheel and hover then
+            zoom = math.clamp(zoom*math.exp(-input.Position.Z*0.18),0.35,4)
+            atualizarCamera()
+        end
+    end))
+    table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == drag then
+            drag = nil
+            if not hover then unlockScroll() end
+        end
+    end))
+    table.insert(connections, UserInputService.WindowFocusReleased:Connect(function()
+        drag = nil; hover = false; unlockScroll()
+    end))
+    table.insert(connections, RunService.RenderStepped:Connect(function(dt)
+        if not visible() then
+            drag = nil; hover = false; unlockScroll(); return
+        end
+        if drag then
+            if not UserInputService:IsMouseButtonPressed(drag) then
+                drag = nil; dragPosition = nil
+                if not hover then unlockScroll() end
+            else
+                local position = UserInputService:GetMouseLocation()
+                local delta = position - (dragPosition or position)
+                dragPosition = position
+                if modelo and delta.Magnitude > 0 then
+                    if drag == Enum.UserInputType.MouseButton1 then
+                        angulo = (angulo-delta.X*0.009)%(2*math.pi)
+                        elevacao = math.clamp(elevacao+delta.Y*0.009,-1.48,1.48)
                     else
-                        local sword = c:FindFirstChild("EspadaArena")
-                        local bag = Player:FindFirstChildOfClass("Backpack")
-                        local tool = bag and bag:FindFirstChild("EspadaArena")
-                        if not sword and tool and tool:IsA("Tool") then h:EquipTool(tool) end
-                        local target, dist = nil, math.huge
-                        for _, adversario in ipairs(Players:GetPlayers()) do
-                            local npc = adversario.Character
-                            if adversario ~= Player and (adversario:GetAttribute("AutoBattleOptIn") == true or arena:GetAttribute("AutomatedPvPAllowed") == true) and npc then
-                                local nh = npc:FindFirstChildOfClass("Humanoid")
-                                local nr = npc:FindFirstChild("HumanoidRootPart")
-                                if nh and nr and nh.Health > 0 and dentro(nr.Position) then
-                                    local d = (nr.Position-r.Position).Magnitude
-                                    if d < dist then target, dist = nr, d end
-                                end
-                            end
-                        end
-                        if target then
-
-                            h:MoveTo(target.Position)
-                            if dist <= 5 and sword and sword:IsA("Tool") and sword.Enabled then sword:Activate() end
-                        else
-
-                            h:MoveTo(r.Position)
-                        end
+                        local scale = 2*distancia*zoom*math.tan(math.rad(camera.FieldOfView/2))/math.max(viewport.AbsoluteSize.Y,1)
+                        centro = centro + (-camera.CFrame.RightVector*delta.X+camera.CFrame.UpVector*delta.Y)*scale
+                        if centro.Magnitude > distancia*3 then centro = centro.Unit*distancia*3 end
                     end
+                    atualizarCamera()
                 end
             end
         end
+        if modelo and rotacao and not drag and not hover then
+            angulo=(angulo+dt*0.65)%(2*math.pi); atualizarCamera()
+        end
+    end))
+    gui.Destroying:Connect(function()
+        for _, connection in ipairs(connections) do connection:Disconnect() end
     end)
+    filtrar()
 end
 
 --==================================================
@@ -1485,7 +1639,7 @@ titulo(abaLocations, "Teleport Locations")
 
 descricao(
     abaLocations,
-    "Selecione um local para teleportar."
+    "Select a location to teleport to."
 )
 
 for _, location in ipairs(Locations) do
@@ -1524,12 +1678,12 @@ local tituloPlayers = titulo(
 
 local atualizarLista = criarBotao(
     abaPlayers,
-    "Atualizar jogadores"
+    "Refresh Players"
 )
 
 local selecionado = descricao(
     abaPlayers,
-    "Nenhum jogador selecionado"
+    "No player selected"
 )
 
 local lista = Instance.new("ScrollingFrame")
@@ -1568,7 +1722,7 @@ local function carregarPlayers()
         and jogadorSelecionado.Parent ~= Players then
 
         jogadorSelecionado = nil
-        selecionado.Text = "Nenhum jogador selecionado"
+        selecionado.Text = "No player selected"
     end
 
     for _, jogador in ipairs(jogadores) do
@@ -1598,7 +1752,7 @@ local function carregarPlayers()
                 jogadorSelecionado = jogador
 
                 selecionado.Text =
-                    "Alvo: " .. jogador.Name
+                    "Target: " .. jogador.Name
 
                 for _, outro in ipairs(lista:GetChildren()) do
                     if outro:IsA("TextButton") then
@@ -1614,7 +1768,7 @@ end
 
 local botaoTP = criarBotao(
     abaPlayers,
-    "Teleportar ate jogador"
+    "Teleport to Player"
 )
 
 botaoTP.BackgroundColor3 = CORES.roxo
@@ -1632,7 +1786,7 @@ Players.PlayerRemoving:Connect(function(jogador)
         jogadorSelecionado = nil
 
         selecionado.Text =
-            "Nenhum jogador selecionado"
+            "No player selected"
     end
 
     task.delay(0.2, carregarPlayers)
@@ -1649,7 +1803,7 @@ rodape.Size = UDim2.new(1, 0, 0, 30)
 rodape.Position = UDim2.new(0, 0, 1, -30)
 rodape.BackgroundColor3 = CORES.painel
 rodape.BorderSizePixel = 0
-rodape.Text = "PEGASUS HUB V10.4 | RightShift"
+rodape.Text = "PEGASUS HUB V10.9 | RightShift"
 rodape.TextColor3 = CORES.cinza
 rodape.Font = Enum.Font.Gotham
 rodape.TextSize = 11
@@ -1753,7 +1907,7 @@ task.spawn(function()
 
 
 
-        labelCesto.Text = "Cesto: " .. (cestoAtual or "--") .. "/" .. Config.MAXIMO_NO_CESTO
+        labelCesto.Text = "Basket: " .. (cestoAtual or "--") .. "/" .. Config.MAXIMO_NO_CESTO
         atualizarBotao(
             botaoFly,
             "Fly [F]",
@@ -1835,7 +1989,7 @@ task.spawn(function()
             local ok, motivo = pcall(consultarCesto)
             if not ok then
                 cestoAtual = nil
-                warn("[PEGASUS] Consulta cesto: " .. tostring(motivo))
+                warn("[PEGASUS] Basket check: " .. tostring(motivo))
             end
         end
         task.wait(5)
@@ -1845,11 +1999,10 @@ end)
 selecionarAba("General")
 
 print("======================================")
-print("PEGASUS HUB V10.4")
+print("PEGASUS HUB V10.9")
 print("Generic Voice Game")
 print("Script carregado!")
 print("K - Auto Fishing")
-print("J - Combat PvP")
 print("F - Fly")
 print("RightShift - Interface")
 print("======================================")
