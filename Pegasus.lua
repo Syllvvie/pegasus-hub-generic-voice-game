@@ -1,6 +1,5 @@
-
 --==================================================
--- PEGASUS HUB V12.1
+-- PEGASUS HUB V12.2
 -- Generic Voice Game
 --==================================================
 
@@ -590,6 +589,7 @@ local function clicarVenda(botao, esperado)
     task.wait(0.12)
     VirtualInputManager:SendMouseButtonEvent(ix, iy, 0, false, game, 0)
 end
+local autoBuyAtivo, pedirCompra -- definidos na secao AUTO BUY
 local function cicloVenda(manual)
     vendaManual = manual == true
     local char, humanoid, root = obterPersonagem()
@@ -709,7 +709,560 @@ local function cicloVenda(manual)
     estado = "livre"
     vendaManual = false
     vendendo = false
+    -- Ja estamos parados: aproveita para checar a loja
+    if autoBuyAtivo and autoBuyAtivo() then pedirCompra() end
 end
+
+--==================================================
+-- AUTO BUY (iscas / anzois / boias)
+-- Compra pelos menus do Juca (Iscas) e da Zefa (Anzois e boias)
+--==================================================
+
+local autoBuy = false
+local compraManual = false
+local compraPendente = false
+local proximaCompra = 0
+local intervaloCompra = 180
+local statusCompra = "Off"
+local comprasFeitas = 0
+local minimoIsca = 5
+local pacoteIsca = 10
+local escolhaIsca, escolhaAnzol, escolhaBoia = nil, nil, nil
+
+autoBuyAtivo = function() return autoBuy end
+pedirCompra = function() compraPendente = true end
+
+-- Listas de itens da loja (padrao; o botao Scan Shops troca pela lista real)
+local LISTA_LOJA = {pendente = false}
+do
+local function nomesDaLoja(chaves, padrao)
+    local lista, vistos = {}, {}
+    for _, chave in ipairs(chaves) do
+        local t = Config[chave]
+        if type(t) == "table" then
+            local temp = {}
+            for _, v in pairs(t) do
+                if type(v) == "table" and type(v.nome) == "string" then table.insert(temp, v) end
+            end
+            table.sort(temp, function(a, b) return (a.ordem or a.preco or 999) < (b.ordem or b.preco or 999) end)
+            for _, v in ipairs(temp) do
+                if not vistos[v.nome] then vistos[v.nome] = true; table.insert(lista, v.nome) end
+            end
+        end
+    end
+    for _, nome in ipairs(padrao) do
+        if not vistos[nome] then vistos[nome] = true; table.insert(lista, nome) end
+    end
+    return lista
+end
+
+LISTA_LOJA.isca = nomesDaLoja({"ISCAS", "Iscas"}, {"Minhoca", "Massa de Pão", "Grilo", "Camarão", "Isca de Fundo"})
+LISTA_LOJA.anzol = nomesDaLoja({"ANZOIS", "Anzois"}, {"Anzol Largo", "Anzol Afiado", "Anzol Farpado", "Anzol Dourado"})
+LISTA_LOJA.boia = nomesDaLoja({"BOIAS", "Boias"}, {"Boia de Cortiça", "Boia Firme", "Boia Tesouro", "Boia Scanner", "Boia Leve"})
+
+end
+
+local function textoCompleto(obj)
+    local partes = {}
+    if obj:IsA("TextButton") or obj:IsA("TextLabel") then table.insert(partes, obj.Text) end
+    for _, d in ipairs(obj:GetDescendants()) do
+        if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible then table.insert(partes, d.Text) end
+    end
+    return table.concat(partes, " ")
+end
+
+local cicloCompra
+do
+local function aguardarCompra(fn, segundos, erro)
+    local limite = os.clock() + segundos
+    repeat
+        if not lifecycle.active or (not autoBuy and not compraManual) then error("Purchase cancelled") end
+        local resultado = fn()
+        if resultado then return resultado end
+        task.wait(0.15)
+    until os.clock() >= limite
+    error(erro)
+end
+
+-- Card da loja/inventario cujo titulo e exatamente "nome"
+local function acharCard(nome)
+    local tela = PlayerGui:FindFirstChild("PescaTelas")
+    if not tela then return nil end
+    for _, obj in ipairs(tela:GetDescendants()) do
+        if obj:IsA("TextLabel") and obj.Text == nome and visivel(obj)
+            and not obj:FindFirstAncestorWhichIsA("GuiButton") then
+            local atual = obj.Parent
+            while atual and atual ~= tela do
+                if atual:IsA("GuiObject") and atual:FindFirstChildWhichIsA("GuiButton", true) then
+                    return atual
+                end
+                atual = atual.Parent
+            end
+        end
+    end
+end
+
+local function botoesDoCard(card)
+    local lista = {}
+    for _, d in ipairs(card:GetDescendants()) do
+        if d:IsA("GuiButton") and visivel(d) and d.Interactable and d.AbsoluteSize.X > 0 then
+            table.insert(lista, d)
+        end
+    end
+    return lista
+end
+
+local function quantidadeNoCard(card)
+    for _, d in ipairs(card:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Visible and not d:FindFirstAncestorWhichIsA("GuiButton") then
+            local n = d.Text:match("^%s*x(%d+)%s*$")
+            if n then return tonumber(n) end
+        end
+    end
+end
+
+local function cardJaComprado(card)
+    return textoCompleto(card):find("Já é seu", 1, true) ~= nil
+end
+
+local function mostrarNoScroll(obj)
+    local sf = obj:FindFirstAncestorWhichIsA("ScrollingFrame")
+    if not sf then return end
+    local cx = obj.AbsolutePosition.X + obj.AbsoluteSize.X / 2
+    local cy = obj.AbsolutePosition.Y + obj.AbsoluteSize.Y / 2
+    local ax = sf.AbsolutePosition.X + sf.AbsoluteSize.X / 2
+    local ay = sf.AbsolutePosition.Y + sf.AbsoluteSize.Y / 2
+    local maxX = math.max(0, sf.AbsoluteCanvasSize.X - sf.AbsoluteWindowSize.X)
+    local maxY = math.max(0, sf.AbsoluteCanvasSize.Y - sf.AbsoluteWindowSize.Y)
+    sf.CanvasPosition = Vector2.new(
+        math.clamp(sf.CanvasPosition.X + cx - ax, 0, maxX),
+        math.clamp(sf.CanvasPosition.Y + cy - ay, 0, maxY)
+    )
+    task.wait(0.3)
+end
+
+local function clicarGenerico(botao, descricaoBotao)
+    if not botao or not botao.Parent or not visivel(botao) then error("Button unavailable: " .. descricaoBotao) end
+    mostrarNoScroll(botao)
+    local pos = botao.AbsolutePosition + botao.AbsoluteSize / 2
+    local x, y = math.floor(pos.X + 0.5), math.floor(pos.Y + 0.5)
+    local primeiro
+    for _, objeto in ipairs(PlayerGui:GetGuiObjectsAtPosition(x, y)) do
+        if objeto:IsA("GuiButton") then primeiro = objeto; break end
+        local pai = objeto:FindFirstAncestorWhichIsA("GuiButton")
+        if pai then primeiro = pai; break end
+    end
+    if primeiro ~= botao then error("Click blocked or incorrect target: " .. descricaoBotao) end
+    local inset = GuiService:GetGuiInset()
+    local ix, iy = math.floor(x + inset.X + 0.5), math.floor(y + inset.Y + 0.5)
+    VirtualInputManager:SendMouseMoveEvent(ix, iy, game)
+    task.wait(0.15)
+    VirtualInputManager:SendMouseButtonEvent(ix, iy, 0, true, game, 0)
+    task.wait(0.12)
+    VirtualInputManager:SendMouseButtonEvent(ix, iy, 0, false, game, 0)
+end
+
+-- Se aparecer uma janela de confirmacao depois do clique, confirma
+local function confirmarSePreciso()
+    task.wait(0.5)
+    for _, texto in ipairs({"Comprar", "Confirmar", "Sim"}) do
+        local b = botaoVendaVisivel(texto)
+        if b then pcall(clicarGenerico, b, texto); task.wait(0.4); return end
+    end
+end
+
+-- Fecha o painel da loja pelo botao pequeno do canto superior direito (o X)
+local function fecharLoja(card)
+    local sf = card:FindFirstAncestorWhichIsA("ScrollingFrame")
+    local atual = (sf or card).Parent
+    while atual and not atual:IsA("ScreenGui") and not atual:IsA("PlayerGui") do
+        local melhor, pontos
+        for _, b in ipairs(atual:GetDescendants()) do
+            if b:IsA("GuiButton") and visivel(b) and (not sf or not b:IsDescendantOf(sf))
+                and b.AbsoluteSize.X > 0 and b.AbsoluteSize.X <= 80 and b.AbsoluteSize.Y <= 80 then
+                local p = b.AbsolutePosition.X - b.AbsolutePosition.Y
+                if not pontos or p > pontos then melhor, pontos = b, p end
+            end
+        end
+        if melhor then
+            pcall(clicarGenerico, melhor, "Close shop")
+            task.wait(0.5)
+            break
+        end
+        atual = atual.Parent
+    end
+    local tchau = botaoVendaVisivel("Tchau!")
+    if tchau then pcall(clicarGenerico, tchau, "Tchau!"); task.wait(0.3) end
+    if card.Parent and visivel(card) then
+        warn("[PEGASUS] Auto Buy: shop panel may still be open")
+        return false
+    end
+    return true
+end
+
+local OFFSETS_VENDEDOR = {CFrame.new(0, 0, -4), CFrame.new(0, 0, 4), CFrame.new(4, 0, 0), CFrame.new(-4, 0, 0)}
+
+local function abrirLoja(barracaNome, opcaoMenu, itemReferencia, char, humanoid, root)
+    local barraca = workspace:FindFirstChild(barracaNome)
+    local conversa = barraca and barraca:FindFirstChild("Conversa")
+    local prompt = conversa and conversa:FindFirstChildOfClass("ProximityPrompt")
+    if not prompt or not conversa:IsA("BasePart") then error(barracaNome .. ": prompt not found") end
+    local ultimoErro
+    for _, offset in ipairs(OFFSETS_VENDEDOR) do
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = conversa.CFrame * offset + Vector3.new(0, 2, 0)
+        task.wait(1.2)
+        local ok, resultado = pcall(function()
+            aguardarCompra(function()
+                return Player.Character == char and humanoid.Health > 0
+                    and (root.Position - conversa.Position).Magnitude <= prompt.MaxActivationDistance
+            end, 3, "Out of vendor range")
+            if not botaoVendaVisivel(opcaoMenu) then
+                aguardarCompra(function() return prompt.Enabled end, 3, "Prompt disabled")
+                VirtualInputManager:SendKeyEvent(true, prompt.KeyboardKeyCode, false, game)
+                task.wait(math.max(0.2, prompt.HoldDuration + 0.15))
+                VirtualInputManager:SendKeyEvent(false, prompt.KeyboardKeyCode, false, game)
+            end
+            local opcao = aguardarCompra(function() return botaoVendaVisivel(opcaoMenu) end, 5, "Vendor menu did not open")
+            task.wait(0.25)
+            clicarGenerico(opcao, opcaoMenu)
+            return aguardarCompra(function() return acharCard(itemReferencia) end, 6, itemReferencia .. " not found in shop")
+        end)
+        if ok then return resultado end
+        ultimoErro = resultado
+        if tostring(resultado):find("cancelled") then break end
+    end
+    error(ultimoErro)
+end
+
+-- Tenta encaixar o item na vara (melhor esforco: depende do painel da vara estar acessivel)
+local function tentarEncaixar(nome)
+    local function procurar()
+        local card = acharCard(nome)
+        if not card then return nil end
+        for _, b in ipairs(botoesDoCard(card)) do
+            if textoCompleto(b):find("Encaixar", 1, true) then return b end
+        end
+    end
+    local botao = procurar()
+    if not botao then
+        -- tenta abrir o inventario pela HUD do jogo
+        for _, nomeGui in ipairs({"PescaHUD", "PescaTelas"}) do
+            local g = PlayerGui:FindFirstChild(nomeGui)
+            if g and not botao then
+                for _, b in ipairs(g:GetDescendants()) do
+                    if b:IsA("GuiButton") and visivel(b) then
+                        local t = (b.Name .. " " .. textoCompleto(b)):lower()
+                        if t:find("mochila") or t:find("invent") or t:find("bolsa") then
+                            pcall(clicarGenerico, b, "Inventory")
+                            task.wait(0.8)
+                            botao = procurar()
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not botao then
+        -- painel "Varas": abre o painel de acessorios da vara atual
+        local nomeVara
+        for _, lugar in ipairs({Player.Character, Player:FindFirstChildOfClass("Backpack")}) do
+            if lugar then
+                for _, item in ipairs(lugar:GetChildren()) do
+                    if item:IsA("Tool") and item:GetAttribute("VaraId") ~= nil then nomeVara = item.Name end
+                end
+            end
+        end
+        local cardVara = nomeVara and acharCard(nomeVara)
+        if cardVara then
+            for _, b in ipairs(botoesDoCard(cardVara)) do
+                local t = textoCompleto(b):lower()
+                if t:find("anzol") or t:find("acess") or t:find("isca") or t:find("encaix") or t:find("boia") then
+                    pcall(clicarGenerico, b, "Rod accessories")
+                    task.wait(0.8)
+                    botao = procurar()
+                    break
+                end
+            end
+        end
+    end
+    if not botao then return false end
+    local ok = pcall(clicarGenerico, botao, "Encaixar " .. nome)
+    task.wait(0.6)
+    local card = acharCard(nome)
+    if card then pcall(fecharLoja, card) end
+    return ok
+end
+
+local function comprarIsca()
+    local _, humanoid, root = obterPersonagem()
+    local char = Player.Character
+    statusCompra = "Going to Juca (bait)"
+    local card = abrirLoja("BarracaDePesca", "Iscas", escolhaIsca, char, humanoid, root)
+    mostrarNoScroll(card)
+    local qtd = quantidadeNoCard(card)
+    if not qtd then fecharLoja(card); error("Could not read bait amount") end
+    if qtd > minimoIsca then
+        statusCompra = escolhaIsca .. ": x" .. qtd .. " (ok)"
+        fecharLoja(card)
+        return false
+    end
+    local alvo
+    for _, b in ipairs(botoesDoCard(card)) do
+        if textoCompleto(b):find("%f[%w]x" .. pacoteIsca .. "%f[%W]") then alvo = b; break end
+    end
+    if not alvo then fecharLoja(card); error("Buy x" .. pacoteIsca .. " button not found") end
+    statusCompra = "Buying " .. escolhaIsca .. " x" .. pacoteIsca
+    clicarGenerico(alvo, "x" .. pacoteIsca)
+    confirmarSePreciso()
+    local ok = pcall(aguardarCompra, function()
+        local c = acharCard(escolhaIsca)
+        local n = c and quantidadeNoCard(c)
+        return n and n > qtd
+    end, 6, "no change")
+    fecharLoja(acharCard(escolhaIsca) or card)
+    if not ok then error("Bait purchase not confirmed (enough coins?)") end
+    comprasFeitas += 1
+    if qtd == 0 and not tentarEncaixar(escolhaIsca) then
+        warn("[PEGASUS] Auto Buy: bought " .. escolhaIsca .. " but could not equip it automatically")
+        return "equip"
+    end
+    return true
+end
+
+local function comprarAcessorios()
+    local itens = {}
+    if escolhaAnzol then table.insert(itens, escolhaAnzol) end
+    if escolhaBoia then table.insert(itens, escolhaBoia) end
+    if #itens == 0 then return false end
+    local _, humanoid, root = obterPersonagem()
+    local char = Player.Character
+    statusCompra = "Going to Zefa (hooks/floats)"
+    local card = abrirLoja("BarracaDaZefa", "Anzóis e boias", itens[1], char, humanoid, root)
+    local comprados, ultimoCard = {}, card
+    for _, nome in ipairs(itens) do
+        local c = acharCard(nome)
+        if not c then
+            warn("[PEGASUS] Auto Buy: " .. nome .. " not found in Zefa's shop")
+        else
+            ultimoCard = c
+            mostrarNoScroll(c)
+            if not cardJaComprado(c) then
+                local alvo, maiorY
+                for _, b in ipairs(botoesDoCard(c)) do
+                    local t = textoCompleto(b)
+                    if not t:find("Já é seu", 1, true) and (not maiorY or b.AbsolutePosition.Y > maiorY) then
+                        alvo, maiorY = b, b.AbsolutePosition.Y
+                    end
+                end
+                if alvo then
+                    statusCompra = "Buying " .. nome
+                    clicarGenerico(alvo, "Buy " .. nome)
+                    confirmarSePreciso()
+                    local ok = pcall(aguardarCompra, function()
+                        local c2 = acharCard(nome)
+                        return c2 and cardJaComprado(c2)
+                    end, 6, "no change")
+                    if ok then
+                        comprasFeitas += 1
+                        table.insert(comprados, nome)
+                    else
+                        warn("[PEGASUS] Auto Buy: purchase of " .. nome .. " not confirmed (enough coins?)")
+                    end
+                end
+            end
+        end
+    end
+    fecharLoja(ultimoCard)
+    local faltouEncaixar = false
+    for _, nome in ipairs(comprados) do
+        if not tentarEncaixar(nome) then
+            faltouEncaixar = true
+            warn("[PEGASUS] Auto Buy: bought " .. nome .. " but could not equip it automatically")
+        end
+    end
+    if faltouEncaixar then return "equip" end
+    return #comprados > 0
+end
+
+-- Le o nome de todos os cards da loja aberta (titulo = texto mais alto que nao e "x37" nem "150/150")
+local function tituloDoCard(card)
+    local melhor, y
+    for _, d in ipairs(card:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Visible and d.Text ~= "" and not d:FindFirstAncestorWhichIsA("GuiButton")
+            and not d.Text:match("^%s*x%d+%s*$") and not d.Text:match("^%s*%d+%s*/%s*%d+%s*$") then
+            if not y or d.AbsolutePosition.Y < y then melhor, y = d.Text, d.AbsolutePosition.Y end
+        end
+    end
+    return melhor
+end
+
+local function lerCardsDaLoja(cardReferencia)
+    local nomes = {}
+    local container = cardReferencia.Parent
+    local cards = {}
+    for _, c in ipairs(container:GetChildren()) do
+        if c:IsA("GuiObject") and c:FindFirstChildWhichIsA("GuiButton", true) then table.insert(cards, c) end
+    end
+    table.sort(cards, function(a, b)
+        if a.LayoutOrder ~= b.LayoutOrder then return a.LayoutOrder < b.LayoutOrder end
+        return a.AbsolutePosition.X < b.AbsolutePosition.X
+    end)
+    for _, c in ipairs(cards) do
+        local t = tituloDoCard(c)
+        if t and not table.find(nomes, t) then table.insert(nomes, t) end
+    end
+    return nomes
+end
+
+local function escanearLojas()
+    local _, humanoid, root = obterPersonagem()
+    local char = Player.Character
+    local resultado = {}
+    statusCompra = "Scanning Juca's bait shop"
+    local okJ, erroJ = pcall(function()
+        local ref = abrirLoja("BarracaDePesca", "Iscas", LISTA_LOJA.isca[1] or "Minhoca", char, humanoid, root)
+        resultado.isca = lerCardsDaLoja(ref)
+        fecharLoja(ref)
+    end)
+    if not okJ then warn("[PEGASUS] Scan Juca: " .. tostring(erroJ)) end
+    statusCompra = "Scanning Zefa's shop"
+    local okZ, erroZ = pcall(function()
+        local ref = abrirLoja("BarracaDaZefa", "Anzóis e boias", LISTA_LOJA.anzol[1] or "Anzol Largo", char, humanoid, root)
+        local anzois, boias = {}, {}
+        for _, nome in ipairs(lerCardsDaLoja(ref)) do
+            if nome:lower():find("boia") then table.insert(boias, nome) else table.insert(anzois, nome) end
+        end
+        resultado.anzol, resultado.boia = anzois, boias
+        fecharLoja(ref)
+    end)
+    if not okZ then warn("[PEGASUS] Scan Zefa: " .. tostring(erroZ)) end
+    for tipo, lista in pairs(resultado) do
+        if #lista > 0 then
+            LISTA_LOJA[tipo] = lista
+            print("[PEGASUS] " .. tipo .. ": " .. table.concat(lista, ", "))
+        end
+    end
+    if LISTA_LOJA.atualizar then LISTA_LOJA.atualizar() end
+    local n = #(resultado.isca or {}) + #(resultado.anzol or {}) + #(resultado.boia or {})
+    if n == 0 then error("Scan found nothing") end
+    statusCompra = string.format("Scan: %d baits, %d hooks, %d floats",
+        #LISTA_LOJA.isca, #LISTA_LOJA.anzol, #LISTA_LOJA.boia)
+end
+
+cicloCompra = function(manual, modo)
+    compraManual = manual == true
+    local char, humanoid, root = obterPersonagem()
+    local origem, hub, hubOrdem, varaSalva
+    local precisaEncaixar = false
+    local ok, motivo = pcall(function()
+        if modo ~= "scan" and not escolhaIsca and not escolhaAnzol and not escolhaBoia then
+            statusCompra = "Nothing selected"
+            return
+        end
+        if not root or not humanoid or humanoid.Health <= 0 or flyAtivo then error("Character unavailable or Fly enabled") end
+        origem = root.CFrame
+        resetarControle()
+        varaSalva = pegarVara()
+        if varaSalva then
+            statusCompra = "Unequipping rod"
+            humanoid:UnequipTools()
+            aguardarCompra(function() return Player.Character == char and not pegarVara() end, 4, "Could not unequip rod")
+            task.wait(0.4)
+        end
+        hub = PlayerGui:FindFirstChild("PEGASUS_HUB")
+        if hub then hubOrdem = hub.DisplayOrder; hub.DisplayOrder = 11 end
+        if modo == "scan" then escanearLojas(); return end
+        local algo = false
+        if escolhaIsca then
+            local r = comprarIsca()
+            if r == "equip" then precisaEncaixar = true end
+            algo = algo or r ~= false
+        end
+        if escolhaAnzol or escolhaBoia then
+            local r = comprarAcessorios()
+            if r == "equip" then precisaEncaixar = true end
+            algo = algo or r ~= false
+        end
+        statusCompra = precisaEncaixar and "Bought - equip it on the rod!"
+            or (algo and "Purchase completed" or "Everything stocked")
+    end)
+    if not ok then
+        statusCompra = "Error: " .. tostring(motivo)
+        warn("[PEGASUS] Auto Buy: " .. tostring(motivo))
+    end
+    if hub and hub.Parent and hubOrdem then hub.DisplayOrder = hubOrdem end
+    if origem and Player.Character == char and root.Parent and humanoid.Health > 0 then
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = origem
+        task.wait(0.3)
+    end
+    if varaSalva and Player.Character == char and humanoid and humanoid.Health > 0 then
+        local restaurou, erroVara = pcall(function()
+            local mochila = Player:FindFirstChildOfClass("Backpack")
+            if varaSalva.Parent == char then return end
+            if not mochila or varaSalva.Parent ~= mochila then error("Original rod unavailable") end
+            humanoid:EquipTool(varaSalva)
+            task.wait(0.5)
+            if varaSalva.Parent ~= char then error("Rod not re-equipped") end
+        end)
+        if not restaurou then warn("[PEGASUS] Failed to re-equip: " .. tostring(erroVara)) end
+    end
+    compraPendente = false
+    proximaCompra = os.clock() + (ok and intervaloCompra or 60)
+    ultimaPesca = os.clock() - TEMPO_ENTRE_PESCAS
+    estado = "livre"
+    compraManual = false
+    vendendo = false
+end
+
+end -- AUTO BUY helpers
+
+do
+-- Gatilhos: eventos desconhecidos do jogo ligados a isca/quebra
+local eventosConhecidos = {Mordida = true, Luta = true, Pegou = true, Escapou = true, Parou = true}
+local eventosVistos = {}
+connect(Evento.OnClientEvent, function(acao)
+    if type(acao) ~= "string" or eventosConhecidos[acao] then return end
+    if not eventosVistos[acao] then
+        eventosVistos[acao] = true
+        print("[PEGASUS] Fishing event seen: " .. acao)
+    end
+    local a = acao:lower()
+    if autoBuy and (a:find("isca") or a:find("quebr") or a:find("acab") or a:find("anzol") or a:find("boia")) then
+        compraPendente = true
+    end
+end)
+
+end
+
+-- Gatilho: atributos da vara ligados a isca/anzol/boia que somem ou zeram
+task.spawn(function()
+    local anterior = {}
+    while lifecycle.active do
+        task.wait(2)
+        local vara = pegarVara()
+        if vara then
+            local atual = {}
+            for k, v in pairs(vara:GetAttributes()) do
+                local kl = k:lower()
+                if kl:find("isca") or kl:find("anzol") or kl:find("boia") then atual[k] = v end
+            end
+            if autoBuy then
+                for k, v in pairs(anterior) do
+                    local novo = atual[k]
+                    if v and v ~= "" and v ~= 0 and (novo == nil or novo == "" or novo == 0 or novo == false) then
+                        compraPendente = true
+                    end
+                end
+            end
+            anterior = atual
+        end
+    end
+end)
 
 --==================================================
 -- TELEPORTAR ATE PLAYER
@@ -1280,6 +1833,131 @@ connect(botaoSalvarPesca.MouseButton1Click, function()
     labelLocalPesca.Text = "Fishing Location: Saved"
 end)
 local labelCesto = titulo(abaFishing, "Basket: --/" .. Config.MAXIMO_NO_CESTO)
+
+local labelCompra
+do
+-- AUTO BUY UI
+titulo(abaFishing, "Auto Buy")
+local botaoAutoBuy = criarBotao(abaFishing, "Auto Buy: OFF")
+atualizarBotao(botaoAutoBuy, "Auto Buy", autoBuy)
+connect(botaoAutoBuy.MouseButton1Click, function()
+    autoBuy = not autoBuy
+    compraPendente = autoBuy
+    proximaCompra = 0
+    if not autoBuy then statusCompra = "Off" end
+    atualizarBotao(botaoAutoBuy, "Auto Buy", autoBuy)
+end)
+
+local seletores = {}
+local function criarSeletor(pagina, rotulo, tipo, callback)
+    local botao = criarBotao(pagina, "", 34)
+    local idx = 0
+    local opcoes = LISTA_LOJA[tipo]
+    local function render()
+        botao.Text = rotulo .. ": " .. (opcoes[idx] or "None")
+        botao.BackgroundColor3 = idx > 0 and CORES.roxo or CORES.botao
+    end
+    local function mudar(passo)
+        idx = (idx + passo) % (#opcoes + 1)
+        render()
+        callback(opcoes[idx])
+        compraPendente = autoBuy
+    end
+    render()
+    connect(botao.MouseButton1Click, function() mudar(1) end)
+    connect(botao.MouseButton2Click, function() mudar(-1) end)
+    table.insert(seletores, function()
+        local atual = opcoes[idx]
+        opcoes = LISTA_LOJA[tipo]
+        idx = atual and (table.find(opcoes, atual) or 0) or 0
+        if atual and idx == 0 then callback(nil) end
+        render()
+    end)
+    return botao
+end
+LISTA_LOJA.atualizar = function()
+    for _, f in ipairs(seletores) do f() end
+end
+
+local botaoScan = criarBotao(abaFishing, "Scan Shops (read all items)", 34)
+connect(botaoScan.MouseButton1Click, function()
+    if vendendo then return end
+    LISTA_LOJA.pendente = true
+    statusCompra = "Shop scan queued"
+end)
+descricao(abaFishing, "Click to cycle items (right click goes back). None = don't buy. Use Scan Shops first to load every bait.")
+criarSeletor(abaFishing, "Bait", "isca", function(v) escolhaIsca = v end)
+criarSeletor(abaFishing, "Hook", "anzol", function(v) escolhaAnzol = v end)
+criarSeletor(abaFishing, "Float", "boia", function(v) escolhaBoia = v end)
+
+local botaoPacote = criarBotao(abaFishing, "Bait Pack: x10", 34)
+connect(botaoPacote.MouseButton1Click, function()
+    pacoteIsca = pacoteIsca == 10 and 50 or 10
+    botaoPacote.Text = "Bait Pack: x" .. pacoteIsca
+end)
+
+criarInput(abaFishing, "Buy bait when at or below", minimoIsca, function(v)
+    minimoIsca = math.clamp(math.floor(v), 0, 999)
+    return minimoIsca
+end)
+
+criarInput(abaFishing, "Shop check interval (min)", intervaloCompra / 60, function(v)
+    v = math.clamp(v, 1, 60)
+    intervaloCompra = v * 60
+    proximaCompra = math.min(proximaCompra, os.clock() + intervaloCompra)
+    return v
+end)
+
+local botaoComprarAgora = criarBotao(abaFishing, "Buy Now")
+connect(botaoComprarAgora.MouseButton1Click, function()
+    if vendendo then return end
+    compraManual = true
+    statusCompra = "Manual purchase queued"
+end)
+
+labelCompra = descricao(abaFishing, "Auto Buy: Off")
+
+local botaoDebugLoja = criarBotao(abaFishing, "Debug: Print Shop Info (F9)", 30)
+connect(botaoDebugLoja.MouseButton1Click, function()
+    print("========== PEGASUS SHOP DEBUG ==========")
+    local vara = pegarVara()
+    if vara then
+        print("Rod:", vara.Name)
+        for k, v in pairs(vara:GetAttributes()) do print("  attr", k, "=", tostring(v)) end
+    else
+        print("Rod: not equipped")
+    end
+    local ok, dados = pcall(function() return Pedido:InvokeServer("Dados") end)
+    if ok and type(dados) == "table" then
+        for k, v in pairs(dados) do
+            if type(v) == "table" then
+                local n, amostra = 0, {}
+                for k2, v2 in pairs(v) do
+                    n += 1
+                    if n <= 6 then table.insert(amostra, tostring(k2) .. "=" .. (type(v2) == "table" and "{...}" or tostring(v2))) end
+                end
+                print("  Dados." .. tostring(k), "(" .. n .. ")", table.concat(amostra, ", "))
+            else
+                print("  Dados." .. tostring(k), "=", tostring(v))
+            end
+        end
+    else
+        print("  Dados unavailable:", tostring(dados))
+    end
+    for _, nomeGui in ipairs({"PescaHUD", "PescaTelas"}) do
+        local g = PlayerGui:FindFirstChild(nomeGui)
+        if g then
+            for _, b in ipairs(g:GetDescendants()) do
+                if b:IsA("GuiButton") and visivel(b) then
+                    print("  " .. nomeGui .. " button:", b:GetFullName(), "|", textoCompleto(b))
+                end
+            end
+        end
+    end
+    print("=========================================")
+end)
+end -- AUTO BUY UI
+
 local function alternarPesca()
     if vendendo then return end
     if not ligado then
@@ -1872,7 +2550,7 @@ rodape.Size = UDim2.new(1, 0, 0, 30)
 rodape.Position = UDim2.new(0, 0, 1, -30)
 rodape.BackgroundColor3 = CORES.painel
 rodape.BorderSizePixel = 0
-rodape.Text = "PEGASUS HUB V12.1 | RightShift"
+rodape.Text = "PEGASUS HUB V12.2 | RightShift"
 rodape.TextColor3 = CORES.cinza
 rodape.Font = Enum.Font.Gotham
 rodape.TextSize = 11
@@ -1975,6 +2653,7 @@ task.spawn(function()
 
 
         labelCesto.Text = "Basket: " .. (cestoAtual or "--") .. "/" .. Config.MAXIMO_NO_CESTO
+        labelCompra.Text = "Auto Buy: " .. statusCompra .. " | Purchases: " .. comprasFeitas
         atualizarBotao(
             botaoFly,
             "Fly [F]",
@@ -1994,6 +2673,13 @@ connect(RunService.Heartbeat, function()
     if vendaManual and (not ligado or estado == "livre") then
         vendendo = true
         task.spawn(cicloVenda, true)
+        return
+    end
+    if (compraManual or LISTA_LOJA.pendente) and (not ligado or estado == "livre") then
+        vendendo = true
+        local modo = LISTA_LOJA.pendente and "scan" or nil
+        LISTA_LOJA.pendente = false
+        task.spawn(cicloCompra, true, modo)
         return
     end
     if not ligado then return end
@@ -2024,6 +2710,9 @@ connect(RunService.Heartbeat, function()
             if autoSell and agora >= proximaConsulta and (cestoAtual == nil or cestoAtual >= Config.MAXIMO_NO_CESTO) then
                 vendendo = true
                 task.spawn(cicloVenda)
+            elseif autoBuy and (compraPendente or agora >= proximaCompra) then
+                vendendo = true
+                task.spawn(cicloCompra)
             else
                 task.spawn(lancar)
             end
@@ -2077,6 +2766,7 @@ do
     gui.Destroying:Connect(function()
         lifecycle.active = false
         ligado, antiAFK, autoSell, vendaManual, autoTreasure = false, false, false, false, false
+        autoBuy, compraManual = false, false
         pcall(resetarControle)
         pcall(pararFly)
         speedAtivo = false
@@ -2089,7 +2779,7 @@ end
 selecionarAba("General")
 
 print("======================================")
-print("PEGASUS HUB V12.1")
+print("PEGASUS HUB V12.2")
 print("Generic Voice Game")
 print("Script carregado!")
 print("K - Auto Fishing")
