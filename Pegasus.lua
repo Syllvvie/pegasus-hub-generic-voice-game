@@ -1,5 +1,5 @@
 --==================================================
--- PEGASUS HUB V12.3
+-- PEGASUS HUB V12.4
 -- Generic Voice Game
 --==================================================
 
@@ -537,6 +537,28 @@ local function obterPersonagem()
         char:FindFirstChild("HumanoidRootPart")
 end
 
+-- Camera do local de pesca: guardada relativa ao personagem quando salva o local.
+-- Depois de cada teleporte para o local, a camera volta a olhar para o mesmo lado (a agua).
+monitorCompra.fishingCamera = nil
+monitorCompra.alinharCamera = function()
+    task.spawn(function()
+        for _ = 1, 20 do
+            local camera = workspace.CurrentCamera
+            local _, _, root = obterPersonagem()
+            if not camera or not root then return end
+            if monitorCompra.fishingCamera then
+                camera.CFrame = root.CFrame * monitorCompra.fishingCamera
+            else
+                -- sem camera salva: atras do personagem, olhando para onde ele olha
+                local frente = root.CFrame.LookVector
+                local pos = root.Position - frente * 12 + Vector3.new(0, 5, 0)
+                camera.CFrame = CFrame.lookAt(pos, root.Position + frente * 20)
+            end
+            RunService.RenderStepped:Wait()
+        end
+    end)
+end
+
 -- AUTO SELL: consulta e venda pelo fluxo identificado em PescaTelas
 local consultandoCesto = false
 local function consultarCesto(tentativas)
@@ -717,6 +739,7 @@ local function cicloVenda(manual)
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         root.CFrame = origem
+        monitorCompra.alinharCamera()
     end
     if varaSalva and Player.Character == char and humanoid and humanoid.Health > 0 then
         local restaurou, erroVara = pcall(function()
@@ -749,15 +772,15 @@ end
 --==================================================
 
 local autoBuy = false
-local compraManual = false
-local compraPendente = false
-local proximaCompra = 0
-local intervaloBackup = 0 -- minutos; 0 = desligado (so compra quando acabar)
-local proximoBackup = 0
-local statusCompra = "Off"
-local comprasFeitas = 0
-local minimoIsca = 5
-local pacoteIsca = 10
+monitorCompra.compraManual = false
+monitorCompra.compraPendente = false
+monitorCompra.proximaCompra = 0
+monitorCompra.intervaloBackup = 0 -- minutos; 0 = desligado (so compra quando acabar)
+monitorCompra.proximoBackup = 0
+monitorCompra.statusCompra = "Off"
+monitorCompra.comprasFeitas = 0
+monitorCompra.minimoIsca = 5
+monitorCompra.pacoteIsca = 10
 local escolhaIsca, escolhaAnzol, escolhaBoia = nil, nil, nil
 
 
@@ -878,7 +901,7 @@ do
 local function aguardarCompra(fn, segundos, erro)
     local limite = os.clock() + segundos
     repeat
-        if not lifecycle.active or (not autoBuy and not compraManual) then error("Purchase cancelled") end
+        if not lifecycle.active or (not autoBuy and not monitorCompra.compraManual) then error("Purchase cancelled") end
         local resultado = fn()
         if resultado then return resultado end
         task.wait(0.15)
@@ -1242,7 +1265,7 @@ end
 local function comprarIsca()
     local _, humanoid, root = obterPersonagem()
     local char = Player.Character
-    statusCompra = "Going to Juca (bait)"
+    monitorCompra.statusCompra = "Going to Juca (bait)"
     local card = abrirLoja("BarracaDePesca", "Iscas", escolhaIsca, char, humanoid, root)
     aprenderLoja(card, true)
     mostrarNoScroll(card)
@@ -1263,23 +1286,23 @@ local function comprarIsca()
             print("[PEGASUS] Auto Buy: " .. escolhaIsca .. " = " .. achado)
         end
     end
-    if qtd > minimoIsca and not LISTA_LOJA.ids[escolhaIsca] then
+    if qtd > monitorCompra.minimoIsca and not LISTA_LOJA.ids[escolhaIsca] then
         monitorCompra.semMapa[escolhaIsca] = true
         warn("[PEGASUS] Auto Buy: could not match " .. escolhaIsca .. " in server data; using other signals for it")
     end
-    if qtd > minimoIsca then
-        statusCompra = escolhaIsca .. ": x" .. qtd .. " (ok)"
+    if qtd > monitorCompra.minimoIsca then
+        monitorCompra.statusCompra = escolhaIsca .. ": x" .. qtd .. " (ok)"
         fecharLoja(card)
         return false
     end
     local alvo
     for _, b in ipairs(botoesDoCard(card)) do
-        if textoCompleto(b):find("%f[%w]x" .. pacoteIsca .. "%f[%W]") then alvo = b; break end
+        if textoCompleto(b):find("%f[%w]x" .. monitorCompra.pacoteIsca .. "%f[%W]") then alvo = b; break end
     end
-    if not alvo then fecharLoja(card); error("Buy x" .. pacoteIsca .. " button not found") end
-    statusCompra = "Buying " .. escolhaIsca .. " x" .. pacoteIsca
+    if not alvo then fecharLoja(card); error("Buy x" .. monitorCompra.pacoteIsca .. " button not found") end
+    monitorCompra.statusCompra = "Buying " .. escolhaIsca .. " x" .. monitorCompra.pacoteIsca
     local antes = botoesConfirmacao()
-    clicarGenerico(alvo, "x" .. pacoteIsca)
+    clicarGenerico(alvo, "x" .. monitorCompra.pacoteIsca)
     confirmarSePreciso(antes, card)
     local ok = pcall(aguardarCompra, function()
         local c = acharCard(escolhaIsca)
@@ -1288,7 +1311,7 @@ local function comprarIsca()
     end, 6, "no change")
     fecharLoja(acharCard(escolhaIsca) or card)
     if not ok then error("Bait purchase not confirmed (enough coins?)") end
-    comprasFeitas += 1
+    monitorCompra.comprasFeitas += 1
     if qtd == 0 and not tentarEncaixar(escolhaIsca) then
         warn("[PEGASUS] Auto Buy: bought " .. escolhaIsca .. " but could not equip it automatically")
         return "equip"
@@ -1303,7 +1326,7 @@ local function comprarAcessorios()
     if #itens == 0 then return false end
     local _, humanoid, root = obterPersonagem()
     local char = Player.Character
-    statusCompra = "Going to Zefa (hooks/floats)"
+    monitorCompra.statusCompra = "Going to Zefa (hooks/floats)"
     local card = abrirLoja("BarracaDaZefa", "Anzóis e boias", itens[1], char, humanoid, root)
     aprenderLoja(card, false)
     local comprados, ultimoCard = {}, card
@@ -1327,7 +1350,7 @@ local function comprarAcessorios()
                     end
                 end
                 if alvo then
-                    statusCompra = "Buying " .. nome
+                    monitorCompra.statusCompra = "Buying " .. nome
                     local antes = botoesConfirmacao()
                     clicarGenerico(alvo, "Buy " .. nome)
                     confirmarSePreciso(antes, c)
@@ -1336,7 +1359,7 @@ local function comprarAcessorios()
                         return c2 and cardJaComprado(c2)
                     end, 6, "no change")
                     if ok then
-                        comprasFeitas += 1
+                        monitorCompra.comprasFeitas += 1
                         table.insert(comprados, nome)
                     else
                         warn("[PEGASUS] Auto Buy: purchase of " .. nome .. " not confirmed (enough coins?)")
@@ -1361,14 +1384,14 @@ local function escanearLojas()
     local _, humanoid, root = obterPersonagem()
     local char = Player.Character
     local resultado = {}
-    statusCompra = "Scanning Juca's bait shop"
+    monitorCompra.statusCompra = "Scanning Juca's bait shop"
     local okJ, erroJ = pcall(function()
         local ref = abrirLoja("BarracaDePesca", "Iscas", LISTA_LOJA.isca[1] or "Minhoca", char, humanoid, root)
         resultado.isca = lerCardsDaLoja(ref)
         fecharLoja(ref)
     end)
     if not okJ then warn("[PEGASUS] Scan Juca: " .. tostring(erroJ)) end
-    statusCompra = "Scanning Zefa's shop"
+    monitorCompra.statusCompra = "Scanning Zefa's shop"
     local okZ, erroZ = pcall(function()
         local ref = abrirLoja("BarracaDaZefa", "Anzóis e boias", LISTA_LOJA.anzol[1] or "Anzol Largo", char, humanoid, root)
         local anzois, boias = {}, {}
@@ -1389,18 +1412,18 @@ local function escanearLojas()
     if LISTA_LOJA.atualizar then LISTA_LOJA.atualizar() end
     local n = #(resultado.isca or {}) + #(resultado.anzol or {}) + #(resultado.boia or {})
     if n == 0 then error("Scan found nothing") end
-    statusCompra = string.format("Scan: %d baits, %d hooks, %d floats",
+    monitorCompra.statusCompra = string.format("Scan: %d baits, %d hooks, %d floats",
         #LISTA_LOJA.isca, #LISTA_LOJA.anzol, #LISTA_LOJA.boia)
 end
 
 cicloCompra = function(manual, modo)
-    compraManual = manual == true
+    monitorCompra.compraManual = manual == true
     local char, humanoid, root = obterPersonagem()
     local origem, hub, hubOrdem, varaSalva
     local precisaEncaixar = false
     local ok, motivo = pcall(function()
         if modo ~= "scan" and not escolhaIsca and not escolhaAnzol and not escolhaBoia then
-            statusCompra = "Nothing selected"
+            monitorCompra.statusCompra = "Nothing selected"
             return
         end
         if not root or not humanoid or humanoid.Health <= 0 or flyAtivo then error("Character unavailable or Fly enabled") end
@@ -1408,7 +1431,7 @@ cicloCompra = function(manual, modo)
         resetarControle()
         varaSalva = pegarVara()
         if varaSalva then
-            statusCompra = "Unequipping rod"
+            monitorCompra.statusCompra = "Unequipping rod"
             humanoid:UnequipTools()
             aguardarCompra(function() return Player.Character == char and not pegarVara() end, 4, "Could not unequip rod")
             task.wait(0.4)
@@ -1435,12 +1458,12 @@ cicloCompra = function(manual, modo)
             if r == "equip" then precisaEncaixar = true end
             algo = algo or r ~= false
         end
-        statusCompra = precisaEncaixar and "Bought - equip it on the rod!"
+        monitorCompra.statusCompra = precisaEncaixar and "Bought - equip it on the rod!"
             or (algo and "Purchase completed" or "Everything stocked")
         monitorCompra.ultimoResultado = algo
     end)
     if not ok then
-        statusCompra = "Error: " .. tostring(motivo)
+        monitorCompra.statusCompra = "Error: " .. tostring(motivo)
         warn("[PEGASUS] Auto Buy: " .. tostring(motivo))
     end
     if hub and hub.Parent and hubOrdem then hub.DisplayOrder = hubOrdem end
@@ -1448,6 +1471,7 @@ cicloCompra = function(manual, modo)
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
         root.CFrame = origem
+        monitorCompra.alinharCamera()
         task.wait(0.3)
     end
     if varaSalva and Player.Character == char and humanoid and humanoid.Health > 0 then
@@ -1461,7 +1485,7 @@ cicloCompra = function(manual, modo)
         end)
         if not restaurou then warn("[PEGASUS] Failed to re-equip: " .. tostring(erroVara)) end
     end
-    compraPendente = false
+    monitorCompra.compraPendente = false
     if monitorCompra.ultimoResultado then
         monitorCompra.fatorStall = 1
     elseif ok and monitorCompra.zefaSeIscaOk then
@@ -1469,14 +1493,14 @@ cicloCompra = function(manual, modo)
     end
     monitorCompra.precisaIsca, monitorCompra.precisaZefa, monitorCompra.zefaSeIscaOk = false, false, false
     -- espera antes de poder ir de novo (evita ficar indo e voltando)
-    proximaCompra = os.clock() + (not ok and 60 or (monitorCompra.ultimoResultado and 20 or 120))
+    monitorCompra.proximaCompra = os.clock() + (not ok and 60 or (monitorCompra.ultimoResultado and 20 or 120))
     monitorCompra.ultimoResultado = nil
     monitorCompra.lancesSemMordida = 0
     monitorCompra.semMordidaDesde = nil
-    if intervaloBackup > 0 then proximoBackup = os.clock() + intervaloBackup * 60 end
+    if monitorCompra.intervaloBackup > 0 then monitorCompra.proximoBackup = os.clock() + monitorCompra.intervaloBackup * 60 end
     ultimaPesca = os.clock() - TEMPO_ENTRE_PESCAS
     estado = "livre"
-    compraManual = false
+    monitorCompra.compraManual = false
     vendendo = false
 end
 
@@ -1675,13 +1699,13 @@ do
         if tipo == "zefa" and not escolhaAnzol and not escolhaBoia then return end
         if not confiavel then
             -- se os Dados ja mostram que esta tudo certo, ignora sinais genericos
-            if tipo == "isca" and monitorCompra.qtdIsca and monitorCompra.qtdIsca > minimoIsca then return end
+            if tipo == "isca" and monitorCompra.qtdIsca and monitorCompra.qtdIsca > monitorCompra.minimoIsca then return end
             if tipo == "zefa" and monitorCompra.zefaPresente then return end
         end
         local campo = tipo == "isca" and "precisaIsca" or "precisaZefa"
         if not monitorCompra[campo] then
             monitorCompra[campo] = true
-            compraPendente = true
+            monitorCompra.compraPendente = true
             print("[PEGASUS] Auto Buy triggered (" .. (tipo == "isca" and "Juca" or "Zefa") .. "): " .. motivo)
         end
     end
@@ -1738,7 +1762,7 @@ do
                         local ok, q = pcall(estadoDoItem, dados, "isca", escolhaIsca)
                         if ok and q then
                             infoIsca = q
-                            if q <= minimoIsca then
+                            if q <= monitorCompra.minimoIsca then
                                 avisar(escolhaIsca .. (q == 0 and " ran out" or (" x" .. q)), "isca", true)
                             end
                         end
@@ -1758,7 +1782,7 @@ do
                     end
                     monitorCompra.qtdIsca = infoIsca
                     monitorCompra.zefaPresente = zefaPresente
-                    if not compraPendente and statusCompra ~= "Off" and not statusCompra:find("^Error") then
+                    if not monitorCompra.compraPendente and monitorCompra.statusCompra ~= "Off" and not monitorCompra.statusCompra:find("^Error") then
                         local partes = {}
                         if infoIsca then table.insert(partes, escolhaIsca .. " x" .. infoIsca) end
                         for _, item in ipairs({escolhaAnzol or false, escolhaBoia or false}) do
@@ -1767,7 +1791,7 @@ do
                                 if ok and q then table.insert(partes, item .. " " .. q) end
                             end
                         end
-                        statusCompra = "Watching" .. (#partes > 0 and (" | " .. table.concat(partes, " | ")) or "")
+                        monitorCompra.statusCompra = "Watching" .. (#partes > 0 and (" | " .. table.concat(partes, " | ")) or "")
                     end
                 end
 
@@ -2379,6 +2403,8 @@ connect(botaoSalvarPesca.MouseButton1Click, function()
     local _, _, root = obterPersonagem()
     if not root then return end
     fishingLocation = root.CFrame
+    local camera = workspace.CurrentCamera
+    if camera then monitorCompra.fishingCamera = root.CFrame:ToObjectSpace(camera.CFrame) end
     labelLocalPesca.Text = "Fishing Location: Saved"
 end)
 local labelCesto = titulo(abaFishing, "Basket: --/" .. Config.MAXIMO_NO_CESTO)
@@ -2391,10 +2417,10 @@ local botaoAutoBuy = criarBotao(abaFishing, "Auto Buy: OFF")
 atualizarBotao(botaoAutoBuy, "Auto Buy", autoBuy)
 connect(botaoAutoBuy.MouseButton1Click, function()
     autoBuy = not autoBuy
-    compraPendente = false
+    monitorCompra.compraPendente = false
     monitorCompra.precisaIsca, monitorCompra.precisaZefa = false, false
-    proximaCompra = 0
-    if not autoBuy then statusCompra = "Off" end
+    monitorCompra.proximaCompra = 0
+    if not autoBuy then monitorCompra.statusCompra = "Off" end
     atualizarBotao(botaoAutoBuy, "Auto Buy", autoBuy)
 end)
 
@@ -2450,8 +2476,8 @@ criarSeletor(abaFishing, "Float", "boia", function(v) escolhaBoia = v end, funct
 
 local botaoPacote = criarBotao(abaFishing, "Bait Pack: x10", 34)
 connect(botaoPacote.MouseButton1Click, function()
-    pacoteIsca = pacoteIsca == 10 and 50 or 10
-    botaoPacote.Text = "Bait Pack: x" .. pacoteIsca
+    monitorCompra.pacoteIsca = monitorCompra.pacoteIsca == 10 and 50 or 10
+    botaoPacote.Text = "Bait Pack: x" .. monitorCompra.pacoteIsca
 end)
 
 labelCompra = descricao(abaFishing, "Auto Buy: Off")
@@ -2543,6 +2569,7 @@ local function alternarPesca()
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
             root.CFrame = fishingLocation
+            monitorCompra.alinharCamera()
         end
         if vara.Parent ~= char then humanoid:EquipTool(vara) end
     end
@@ -3119,7 +3146,7 @@ rodape.Size = UDim2.new(1, 0, 0, 30)
 rodape.Position = UDim2.new(0, 0, 1, -30)
 rodape.BackgroundColor3 = CORES.painel
 rodape.BorderSizePixel = 0
-rodape.Text = "PEGASUS HUB V12.2 | RightShift"
+rodape.Text = "PEGASUS HUB V12.4 | RightShift"
 rodape.TextColor3 = CORES.cinza
 rodape.Font = Enum.Font.Gotham
 rodape.TextSize = 11
@@ -3222,7 +3249,7 @@ task.spawn(function()
 
 
         labelCesto.Text = "Basket: " .. (cestoAtual or "--") .. "/" .. Config.MAXIMO_NO_CESTO
-        labelCompra.Text = "Auto Buy: " .. statusCompra .. " | Purchases: " .. comprasFeitas
+        labelCompra.Text = "Auto Buy: " .. monitorCompra.statusCompra .. " | Purchases: " .. monitorCompra.comprasFeitas
         atualizarBotao(
             botaoFly,
             "Fly [F]",
@@ -3244,7 +3271,7 @@ connect(RunService.Heartbeat, function()
         task.spawn(cicloVenda, true)
         return
     end
-    if (compraManual or LISTA_LOJA.pendente) and (not ligado or estado == "livre") then
+    if (monitorCompra.compraManual or LISTA_LOJA.pendente) and (not ligado or estado == "livre") then
         vendendo = true
         local modo = LISTA_LOJA.pendente and "scan" or nil
         LISTA_LOJA.pendente = false
@@ -3294,7 +3321,7 @@ connect(RunService.Heartbeat, function()
             if autoSell and agora >= proximaConsulta and (cestoAtual == nil or cestoAtual >= Config.MAXIMO_NO_CESTO) then
                 vendendo = true
                 task.spawn(cicloVenda)
-            elseif autoBuy and agora >= proximaCompra and (compraPendente or (intervaloBackup > 0 and agora >= proximoBackup)) then
+            elseif autoBuy and agora >= monitorCompra.proximaCompra and (monitorCompra.compraPendente or (monitorCompra.intervaloBackup > 0 and agora >= monitorCompra.proximoBackup)) then
                 vendendo = true
                 task.spawn(cicloCompra)
             else
@@ -3350,7 +3377,7 @@ do
     gui.Destroying:Connect(function()
         lifecycle.active = false
         ligado, antiAFK, autoSell, vendaManual, autoTreasure = false, false, false, false, false
-        autoBuy, compraManual = false, false
+        autoBuy, monitorCompra.compraManual = false, false
         pcall(resetarControle)
         pcall(pararFly)
         speedAtivo = false
@@ -3511,6 +3538,7 @@ do
             copiarVara = monitorCompra.copiarVara,
             isca = escolhaIsca, anzol = escolhaAnzol, boia = escolhaBoia,
             local_pesca = loc,
+            camera_pesca = monitorCompra.fishingCamera and {monitorCompra.fishingCamera:GetComponents()} or nil,
             pedido_vara = pedidoVara,
         }
     end
@@ -3635,6 +3663,9 @@ do
         if type(cfg.local_pesca) == "table" and #cfg.local_pesca == 12 then
             fishingLocation = CFrame.new(table.unpack(cfg.local_pesca))
             labelLocalPesca.Text = "Fishing Location: Saved"
+            if type(cfg.camera_pesca) == "table" and #cfg.camera_pesca == 12 then
+                monitorCompra.fishingCamera = CFrame.new(table.unpack(cfg.camera_pesca))
+            end
         end
         print("[PEGASUS] Settings restored")
         -- liga o Auto Fishing quando o personagem e a vara estiverem prontos
@@ -3656,6 +3687,7 @@ do
                         root.AssemblyLinearVelocity = Vector3.zero
                         root.AssemblyAngularVelocity = Vector3.zero
                         root.CFrame = fishingLocation
+                        monitorCompra.alinharCamera()
                         task.wait(3)
                     end
                     -- sem vara: pede ao servidor do mesmo jeito que o jogador pediu da ultima vez
@@ -3722,7 +3754,7 @@ end
 selecionarAba("General")
 
 print("======================================")
-print("PEGASUS HUB V12.3")
+print("PEGASUS HUB V12.4")
 print("Generic Voice Game")
 print("Script carregado!")
 print("K - Auto Fishing")
