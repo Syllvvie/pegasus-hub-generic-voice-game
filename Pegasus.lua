@@ -2573,7 +2573,10 @@ local function alternarPesca()
     )
 end
 
-connect(botaoPesca.MouseButton1Click, alternarPesca)
+connect(botaoPesca.MouseButton1Click, function()
+    if monitorCompra.cancelarRetomada then monitorCompra.cancelarRetomada() end
+    alternarPesca()
+end)
 
 atualizarBotao(
     botaoPesca,
@@ -3356,6 +3359,8 @@ do
         or (type(fluxus) == "table" and type(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
     local autoRejoin = true
     local rejoinando = false
+    local retomandoPesca = false -- true enquanto espera para religar o Auto Fishing salvo
+    monitorCompra.cancelarRetomada = function() retomandoPesca = false end
 
     local function capturar()
         local loc
@@ -3363,7 +3368,7 @@ do
         return {
             versao = 1,
             autoRejoin = autoRejoin,
-            autoFishing = ligado,
+            autoFishing = ligado or retomandoPesca,
             antiAFK = antiAFK,
             autoSell = autoSell,
             autoTreasure = autoTreasure,
@@ -3493,9 +3498,11 @@ do
         print("[PEGASUS] Settings restored")
         -- liga o Auto Fishing quando o personagem e a vara estiverem prontos
         if cfg.autoFishing then
+            retomandoPesca = true
             task.spawn(function()
-                local limite = os.clock() + 90
-                while lifecycle.active and not ligado and os.clock() < limite do
+                local inicio = os.clock()
+                local ultimoAviso = 0
+                while lifecycle.active and retomandoPesca and not ligado do
                     local char, humanoid, root = obterPersonagem()
                     local mochila = Player:FindFirstChildOfClass("Backpack")
                     local temVara = pegarVara()
@@ -3504,13 +3511,34 @@ do
                             if item:IsA("Tool") and item:GetAttribute("VaraId") ~= nil then temVara = item; break end
                         end
                     end
-                    if char and humanoid and root and humanoid.Health > 0 and temVara then
-                        task.wait(3)
-                        if not ligado then alternarPesca() end
-                        if ligado then print("[PEGASUS] Auto Fishing resumed") end
+                    local motivo
+                    if not char or not humanoid or not root then motivo = "waiting for character"
+                    elseif humanoid.Health <= 0 then motivo = "character dead"
+                    elseif not temVara then motivo = "no rod in backpack yet"
+                    elseif flyAtivo then motivo = "Fly is on"
+                    elseif vendendo then motivo = "busy (selling/buying)"
+                    end
+                    if not motivo then
+                        task.wait(2)
+                        if not ligado and lifecycle.active then alternarPesca() end
+                        if ligado then
+                            print("[PEGASUS] Auto Fishing resumed")
+                        else
+                            motivo = "toggle did not turn on"
+                        end
+                    end
+                    if motivo and os.clock() - ultimoAviso > 10 then
+                        ultimoAviso = os.clock()
+                        print("[PEGASUS] Resuming Auto Fishing: " .. motivo)
+                    end
+                    if os.clock() - inicio > 300 then
+                        warn("[PEGASUS] Could not resume Auto Fishing after 5 min (" .. tostring(motivo) .. ")")
+                        break
                     end
                     task.wait(2)
                 end
+                retomandoPesca = false
+                salvar()
             end)
         end
     end
