@@ -2517,6 +2517,11 @@ connect(botaoDebugLoja.MouseButton1Click, function()
     end
     print("=========================================")
 end)
+monitorCompra.atualizarUI = function()
+    atualizarBotao(botaoAutoBuy, "Auto Buy", autoBuy)
+    atualizarBotao(botaoCopiar, "Rebuy what's on the rod", monitorCompra.copiarVara)
+    LISTA_LOJA.definir()
+end
 end -- AUTO BUY UI
 
 local function alternarPesca()
@@ -3337,6 +3342,181 @@ do
     end)
 
 end
+--==================================================
+-- SALVAR CONFIGS + AUTO REJOIN
+--==================================================
+do
+    local HttpService = game:GetService("HttpService")
+    local TeleportService = game:GetService("TeleportService")
+    local ARQUIVO = "PegasusHub_config.json"
+    local SCRIPT = "PegasusHub.lua" -- salve o hub com esse nome na pasta workspace do executor
+    local podeArquivo = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+    local filaTeleporte = (type(queue_on_teleport) == "function" and queue_on_teleport)
+        or (type(syn) == "table" and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+        or (type(fluxus) == "table" and type(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
+    local autoRejoin = true
+    local rejoinando = false
+
+    local function capturar()
+        local loc
+        if fishingLocation then loc = {fishingLocation:GetComponents()} end
+        return {
+            versao = 1,
+            autoRejoin = autoRejoin,
+            autoFishing = ligado,
+            antiAFK = antiAFK,
+            autoSell = autoSell,
+            autoTreasure = autoTreasure,
+            autoBuy = autoBuy,
+            copiarVara = monitorCompra.copiarVara,
+            isca = escolhaIsca, anzol = escolhaAnzol, boia = escolhaBoia,
+            local_pesca = loc,
+        }
+    end
+
+    local ultimoSalvo
+    local function salvar()
+        if not podeArquivo then return end
+        local ok, texto = pcall(function() return HttpService:JSONEncode(capturar()) end)
+        if ok and texto ~= ultimoSalvo then
+            if pcall(writefile, ARQUIVO, texto) then ultimoSalvo = texto end
+        end
+    end
+
+    local function carregar()
+        if not podeArquivo then return nil end
+        local ok, cfg = pcall(function()
+            if not isfile(ARQUIVO) then return nil end
+            return HttpService:JSONDecode(readfile(ARQUIVO))
+        end)
+        return ok and type(cfg) == "table" and cfg or nil
+    end
+
+    titulo(abaGeneral, "Auto Rejoin")
+    local botaoRejoin = criarBotao(abaGeneral, "Auto Rejoin: ON")
+    local infoRejoin = descricao(abaGeneral, "")
+    infoRejoin.Size = UDim2.new(1, -8, 0, 52)
+    local function atualizarInfo()
+        atualizarBotao(botaoRejoin, "Auto Rejoin", autoRejoin)
+        if not podeArquivo then
+            infoRejoin.Text = "Your executor can't save files: settings won't be restored."
+        elseif filaTeleporte then
+            infoRejoin.Text = "Settings saved. Rejoins on disconnect and reloads the hub from " .. SCRIPT .. " (or your autoexec)."
+        else
+            infoRejoin.Text = "Settings saved. Put the hub in your executor's autoexec folder so it reloads after rejoin."
+        end
+    end
+    atualizarInfo()
+    connect(botaoRejoin.MouseButton1Click, function()
+        autoRejoin = not autoRejoin
+        atualizarInfo()
+        salvar()
+    end)
+
+    -- reentra no jogo (servidor qualquer; o antigo pode ter caido)
+    local function rejoin(motivo)
+        if not autoRejoin or rejoinando or not lifecycle.active then return end
+        -- nao briga com outro aparelho logado na mesma conta, nem com ban
+        local m = tostring(motivo):lower()
+        for _, palavra in ipairs({"device", "dispositivo", "another location", "outro local", "same account", "mesma conta", "banned", "banido", "ban "}) do
+            if m:find(palavra, 1, true) then
+                warn("[PEGASUS] Not rejoining: " .. tostring(motivo))
+                return
+            end
+        end
+        rejoinando = true
+        salvar()
+        warn("[PEGASUS] Disconnected (" .. tostring(motivo) .. "), rejoining...")
+        if filaTeleporte then
+            pcall(filaTeleporte, [[
+                if not game:IsLoaded() then game.Loaded:Wait() end
+                task.wait(5)
+                if isfile and isfile("]] .. SCRIPT .. [[") and not game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild("PEGASUS_HUB") then
+                    loadstring(readfile("]] .. SCRIPT .. [["))()
+                end
+            ]])
+        end
+        task.spawn(function()
+            task.wait(3)
+            while autoRejoin do
+                pcall(function() TeleportService:Teleport(game.PlaceId, Player) end)
+                task.wait(15)
+            end
+        end)
+    end
+
+    -- detecta a tela de "Desconectado" / kick do Roblox
+    connect(GuiService.ErrorMessageChanged, function(mensagem)
+        if mensagem and mensagem ~= "" then rejoin(mensagem) end
+    end)
+    pcall(function()
+        local overlay = game:GetService("CoreGui"):WaitForChild("RobloxPromptGui", 5):WaitForChild("promptOverlay", 5)
+        connect(overlay.ChildAdded, function(filho)
+            if filho.Name == "ErrorPrompt" then rejoin("error prompt") end
+        end)
+    end)
+    connect(Player.OnTeleport, function(estadoTp)
+        if estadoTp == Enum.TeleportState.Failed and rejoinando then
+            rejoinando = false
+            task.delay(5, function() rejoin("teleport failed") end)
+        end
+    end)
+
+    -- salva a cada 10s (so grava se algo mudou)
+    task.spawn(function()
+        while lifecycle.active do
+            task.wait(10)
+            if lifecycle.active then salvar() end
+        end
+    end)
+
+    -- restaura as configs salvas
+    local cfg = carregar()
+    if cfg then
+        if cfg.autoRejoin ~= nil then autoRejoin = cfg.autoRejoin == true end
+        atualizarInfo()
+        antiAFK = cfg.antiAFK == true
+        if antiAFK then ultimoAFK = os.clock() - 60 end
+        atualizarBotao(botaoAFK, "Anti-AFK", antiAFK)
+        autoSell = cfg.autoSell == true
+        atualizarBotao(botaoVenda, "Auto Sell", autoSell)
+        autoTreasure = cfg.autoTreasure == true
+        atualizarBotao(botaoBau, "Auto Treasure", autoTreasure)
+        if cfg.copiarVara ~= nil then monitorCompra.copiarVara = cfg.copiarVara == true end
+        escolhaIsca, escolhaAnzol, escolhaBoia = cfg.isca, cfg.anzol, cfg.boia
+        autoBuy = cfg.autoBuy == true
+        if monitorCompra.atualizarUI then pcall(monitorCompra.atualizarUI) end
+        if type(cfg.local_pesca) == "table" and #cfg.local_pesca == 12 then
+            fishingLocation = CFrame.new(table.unpack(cfg.local_pesca))
+            labelLocalPesca.Text = "Fishing Location: Saved"
+        end
+        print("[PEGASUS] Settings restored")
+        -- liga o Auto Fishing quando o personagem e a vara estiverem prontos
+        if cfg.autoFishing then
+            task.spawn(function()
+                local limite = os.clock() + 90
+                while lifecycle.active and not ligado and os.clock() < limite do
+                    local char, humanoid, root = obterPersonagem()
+                    local mochila = Player:FindFirstChildOfClass("Backpack")
+                    local temVara = pegarVara()
+                    if not temVara and mochila then
+                        for _, item in ipairs(mochila:GetChildren()) do
+                            if item:IsA("Tool") and item:GetAttribute("VaraId") ~= nil then temVara = item; break end
+                        end
+                    end
+                    if char and humanoid and root and humanoid.Health > 0 and temVara then
+                        task.wait(3)
+                        if not ligado then alternarPesca() end
+                        if ligado then print("[PEGASUS] Auto Fishing resumed") end
+                    end
+                    task.wait(2)
+                end
+            end)
+        end
+    end
+    salvar()
+end
+
 selecionarAba("General")
 
 print("======================================")
