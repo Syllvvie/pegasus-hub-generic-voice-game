@@ -1,5 +1,5 @@
 --==================================================
--- PEGASUS HUB V12.4.0
+-- PEGASUS HUB v12.5
 -- Generic Voice Game
 --==================================================
 
@@ -2087,7 +2087,7 @@ end
 
 local principal = Instance.new("Frame")
 principal.Size = UDim2.fromOffset(540, 390)
-principal.Position = UDim2.new(0.5, -270, 0.5, -195)
+principal.Position = UDim2.new(0, 12, 1, -402)
 principal.BackgroundColor3 = CORES.fundo
 principal.BorderSizePixel = 0
 principal.Active = true
@@ -3146,7 +3146,7 @@ rodape.Size = UDim2.new(1, 0, 0, 30)
 rodape.Position = UDim2.new(0, 0, 1, -30)
 rodape.BackgroundColor3 = CORES.painel
 rodape.BorderSizePixel = 0
-rodape.Text = "PEGASUS HUB V12.4 | RightShift"
+rodape.Text = "PEGASUS HUB v12.5 | RightShift"
 rodape.TextColor3 = CORES.cinza
 rodape.Font = Enum.Font.Gotham
 rodape.TextSize = 11
@@ -3540,6 +3540,8 @@ do
             local_pesca = loc,
             camera_pesca = monitorCompra.fishingCamera and {monitorCompra.fishingCamera:GetComponents()} or nil,
             pedido_vara = pedidoVara,
+            posicao_hub = {principal.Position.X.Offset, principal.Position.Y.Offset,
+                principal.Position.X.Scale, principal.Position.Y.Scale},
         }
     end
 
@@ -3657,6 +3659,16 @@ do
         escolhaIsca, escolhaAnzol, escolhaBoia = cfg.isca, cfg.anzol, cfg.boia
         autoBuy = cfg.autoBuy == true
         if monitorCompra.atualizarUI then pcall(monitorCompra.atualizarUI) end
+        if type(cfg.posicao_hub) == "table" and #cfg.posicao_hub == 4 then
+            local p = cfg.posicao_hub
+            principal.Position = UDim2.new(tonumber(p[3]) or 0, tonumber(p[1]) or 12, tonumber(p[4]) or 1, tonumber(p[2]) or -402)
+            task.delay(0.5, function()
+                local tela, pos, tam = gui.AbsoluteSize, principal.AbsolutePosition, principal.AbsoluteSize
+                if pos.X < 0 or pos.Y < 0 or pos.X + tam.X > tela.X + 1 or pos.Y + 70 > tela.Y then
+                    principal.Position = UDim2.new(0, 12, 1, -402) -- fora da tela: volta pro canto
+                end
+            end)
+        end
         if type(cfg.pedido_vara) == "table" and type(cfg.pedido_vara.remote) == "string" then
             pedidoVara = cfg.pedido_vara
         end
@@ -3754,7 +3766,7 @@ end
 selecionarAba("General")
 
 print("======================================")
-print("PEGASUS HUB V12.4")
+print("PEGASUS HUB v12.5")
 print("Generic Voice Game")
 print("Script carregado!")
 print("K - Auto Fishing")
