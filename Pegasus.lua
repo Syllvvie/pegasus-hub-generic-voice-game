@@ -1,6 +1,6 @@
 
 --==================================================
--- PEGASUS HUB V11.4
+-- PEGASUS HUB V12.0
 -- Generic Voice Game
 --==================================================
 
@@ -14,11 +14,20 @@ local RunService = game:GetService("RunService")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
+local lifecycle = {active = true, connections = {}, started = os.clock()}
+local function connect(signal, callback)
+    local c = signal:Connect(function(...)
+        if lifecycle.active then callback(...) end
+    end)
+    table.insert(lifecycle.connections, c)
+    return c
+end
 
-local Pesca = ReplicatedStorage:WaitForChild("Pesca")
-local Pedido = Pesca:WaitForChild("Pedido")
-local Evento = Pesca:WaitForChild("Evento")
-local Config = require(Pesca:WaitForChild("Config"))
+
+local Pesca = assert(ReplicatedStorage:WaitForChild("Pesca", 10), "Pesca unavailable")
+local Pedido = assert(Pesca:WaitForChild("Pedido", 10), "Pedido unavailable")
+local Evento = assert(Pesca:WaitForChild("Evento", 10), "Evento unavailable")
+local Config = require(assert(Pesca:WaitForChild("Config", 10), "Config unavailable"))
 
 --==================================================
 -- CONFIGURACOES
@@ -393,7 +402,7 @@ end
 -- EVENTOS DA PESCA
 --==================================================
 
-Evento.OnClientEvent:Connect(function(acao, dados)
+connect(Evento.OnClientEvent, function(acao, dados)
     if not ligado then return end
 
     if acao == "Mordida" then
@@ -474,11 +483,11 @@ local function executarAFK()
         warn("[PEGASUS] Anti-AFK: " .. tostring(erro))
     end
 end
-Player.Idled:Connect(executarAFK)
+connect(Player.Idled, executarAFK)
 task.spawn(function()
-    while true do
+    while lifecycle.active do
         task.wait(5)
-        executarAFK()
+        if lifecycle.active then executarAFK() end
     end
 end)
 
@@ -805,7 +814,7 @@ local function iniciarFly()
     flyGyro.Parent = root
 end
 
-RunService.RenderStepped:Connect(function()
+connect(RunService.RenderStepped, function()
     if not flyAtivo then
         return
     end
@@ -889,7 +898,7 @@ end
 -- RESPAWN
 --==================================================
 
-Player.CharacterAdded:Connect(function()
+connect(Player.CharacterAdded, function()
     pararFly()
     resetarControle()
 
@@ -1011,7 +1020,10 @@ linha.Parent = cabecalho
 -- MENU LATERAL
 --==================================================
 
-local menu = Instance.new("Frame")
+local menu = Instance.new("ScrollingFrame")
+menu.AutomaticCanvasSize = Enum.AutomaticSize.Y
+menu.CanvasSize = UDim2.new()
+menu.ScrollBarThickness = 3
 menu.Position = UDim2.fromOffset(0, 70)
 menu.Size = UDim2.new(0, 155, 1, -100)
 menu.BackgroundColor3 = CORES.painel
@@ -1086,18 +1098,18 @@ local function criarAba(nome, ordem)
     paginas[nome] = pagina
     botoesAbas[nome] = botao
 
-    botao.MouseButton1Click:Connect(function()
+    connect(botao.MouseButton1Click, function()
         selecionarAba(nome)
     end)
 
     return pagina
 end
 
-local abaGeneral = criarAba("General", 1)
-local abaFishing = criarAba("Fishing", 2)
-local abaPlayer = criarAba("Player", 3)
-local abaLocations = criarAba("Teleport Locations", 4)
-local abaPlayers = criarAba("Teleport Players", 5)
+local abaGeneral = criarAba("General", 2)
+local abaFishing = criarAba("Fishing", 3)
+local abaPlayer = criarAba("Player", 5)
+local abaLocations = criarAba("Teleport Locations", 6)
+local abaPlayers = criarAba("Teleport Players", 7)
 
 --==================================================
 -- COMPONENTES DA INTERFACE
@@ -1180,7 +1192,7 @@ local function criarInput(pagina, texto, valor, callback)
     arredondar(caixa, 7)
     organizar(caixa, pagina)
 
-    caixa.FocusLost:Connect(function()
+    connect(caixa.FocusLost, function()
         local numero = tonumber(caixa.Text)
 
         if numero then
@@ -1205,7 +1217,7 @@ local botaoAFK = criarBotao(
 )
 
 
-botaoAFK.MouseButton1Click:Connect(function()
+connect(botaoAFK.MouseButton1Click, function()
     antiAFK = not antiAFK
     if antiAFK then ultimoAFK = os.clock() - 60 end
 
@@ -1231,7 +1243,7 @@ local botaoPesca = criarBotao(
 
 local botaoBau = criarBotao(abaFishing, "Auto Treasure: OFF")
 atualizarBotao(botaoBau, "Auto Treasure", autoTreasure)
-botaoBau.MouseButton1Click:Connect(function()
+connect(botaoBau.MouseButton1Click, function()
     autoTreasure = not autoTreasure
     if not autoTreasure then
         buscandoBau = false
@@ -1242,13 +1254,13 @@ botaoBau.MouseButton1Click:Connect(function()
 end)
 local botaoVenda = criarBotao(abaFishing, "Auto Sell: OFF")
 atualizarBotao(botaoVenda, "Auto Sell", autoSell)
-botaoVenda.MouseButton1Click:Connect(function()
+connect(botaoVenda.MouseButton1Click, function()
     autoSell = not autoSell
     proximaConsulta = 0
     atualizarBotao(botaoVenda, "Auto Sell", autoSell)
 end)
 local botaoSell = criarBotao(abaFishing, "Sell Inventory")
-botaoSell.MouseButton1Click:Connect(function()
+connect(botaoSell.MouseButton1Click, function()
     if vendendo then return end
     if ligado and estado ~= "livre" then
         vendaManual = true
@@ -1260,7 +1272,7 @@ botaoSell.MouseButton1Click:Connect(function()
 end)
 local botaoSalvarPesca = criarBotao(abaFishing, "Save Fishing Location")
 local labelLocalPesca = titulo(abaFishing, "Fishing Location: Not Saved")
-botaoSalvarPesca.MouseButton1Click:Connect(function()
+connect(botaoSalvarPesca.MouseButton1Click, function()
     if vendendo then return end
     local _, _, root = obterPersonagem()
     if not root then return end
@@ -1317,7 +1329,7 @@ local function alternarPesca()
     )
 end
 
-botaoPesca.MouseButton1Click:Connect(alternarPesca)
+connect(botaoPesca.MouseButton1Click, alternarPesca)
 
 atualizarBotao(
     botaoPesca,
@@ -1360,9 +1372,9 @@ local function alternarFly()
     atualizarBotao(botaoFly, "Fly [F]", flyAtivo)
 end
 
-botaoFly.MouseButton1Click:Connect(alternarFly)
+connect(botaoFly.MouseButton1Click, alternarFly)
 
-botaoSpeed.MouseButton1Click:Connect(function()
+connect(botaoSpeed.MouseButton1Click, function()
     speedAtivo = not speedAtivo
 
     aplicarSpeed()
@@ -1403,7 +1415,7 @@ criarInput(
 
 -- ABA FISH VIEWER (visualizacao local)
 do
-    local pagina = abaFishing
+    local pagina = criarAba("Fish Index", 4)
     titulo(pagina, "Fish Viewer")
     local busca = Instance.new("TextBox")
     busca.Size = UDim2.new(1,-5,0,32)
@@ -1564,11 +1576,11 @@ do
         end
         indice=1; mostrar()
     end
-    busca:GetPropertyChangedSignal("Text"):Connect(filtrar)
-    filtroBotao.MouseButton1Click:Connect(function() filtro=filtro%#raridades+1; filtroBotao.Text="Rarity: "..rarityEnglish[raridades[filtro]]; filtrar() end)
-    anterior.MouseButton1Click:Connect(function() if #filtrados>0 then indice=(indice-2)%#filtrados+1; mostrar() end end)
-    proximo.MouseButton1Click:Connect(function() if #filtrados>0 then indice=indice%#filtrados+1; mostrar() end end)
-    girar.MouseButton1Click:Connect(function() rotacao=not rotacao; updateRotateIcon() end)
+    connect(busca:GetPropertyChangedSignal("Text"), filtrar)
+    connect(filtroBotao.MouseButton1Click, function() filtro=filtro%#raridades+1; filtroBotao.Text="Rarity: "..rarityEnglish[raridades[filtro]]; filtrar() end)
+    connect(anterior.MouseButton1Click, function() if #filtrados>0 then indice=(indice-2)%#filtrados+1; mostrar() end end)
+    connect(proximo.MouseButton1Click, function() if #filtrados>0 then indice=indice%#filtrados+1; mostrar() end end)
+    connect(girar.MouseButton1Click, function() rotacao=not rotacao; updateRotateIcon() end)
     local hover, drag, lastClick, lastPosition = false, nil, 0, nil
     local focused = false
     local focusStroke = Instance.new("UIStroke", viewport)
@@ -1601,10 +1613,10 @@ do
             drag = nil; lastClick = 0; lastPosition = nil; unlockScroll()
         end
     end
-    viewport.MouseEnter:Connect(function() hover = true end)
-    viewport.MouseLeave:Connect(function() hover = false end)
+    connect(viewport.MouseEnter, function() hover = true end)
+    connect(viewport.MouseLeave, function() hover = false end)
     local dragPosition
-    table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+    table.insert(connections, connect(UserInputService.InputBegan, function(input)
         if input.KeyCode == Enum.KeyCode.Escape then setFocus(false); return end
         if not visible() then setFocus(false); return end
         local kind = input.UserInputType
@@ -1638,22 +1650,22 @@ do
         dragPosition = UserInputService:GetMouseLocation()
         lockScroll()
     end))
-    table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+    table.insert(connections, connect(UserInputService.InputChanged, function(input)
         if not visible() or not modelo or not focused then return end
         if input.UserInputType == Enum.UserInputType.MouseWheel and hover then
             zoom = math.clamp(zoom*math.exp(-input.Position.Z*0.18),0.35,4)
             atualizarCamera()
         end
     end))
-    table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+    table.insert(connections, connect(UserInputService.InputEnded, function(input)
         if input.UserInputType == drag then
             drag = nil
         end
     end))
-    table.insert(connections, UserInputService.WindowFocusReleased:Connect(function()
+    table.insert(connections, connect(UserInputService.WindowFocusReleased, function()
         hover = false; setFocus(false)
     end))
-    table.insert(connections, RunService.RenderStepped:Connect(function(dt)
+    table.insert(connections, connect(RunService.RenderStepped, function(dt)
         if not visible() then
             hover = false; setFocus(false); return
         end
@@ -1709,7 +1721,7 @@ for _, location in ipairs(Locations) do
 
     botaoLocation.BackgroundColor3 = CORES.roxo
 
-    botaoLocation.MouseButton1Click:Connect(function()
+    connect(botaoLocation.MouseButton1Click, function()
         teleportarLocation(location.Posicao, location.Orientacao)
     end)
 
@@ -1805,7 +1817,7 @@ local function carregarPlayers()
 
             arredondar(item, 5)
 
-            item.MouseButton1Click:Connect(function()
+            connect(item.MouseButton1Click, function()
                 jogadorSelecionado = jogador
 
                 selecionado.Text =
@@ -1830,14 +1842,14 @@ local botaoTP = criarBotao(
 
 botaoTP.BackgroundColor3 = CORES.roxo
 
-botaoTP.MouseButton1Click:Connect(teleportarPlayer)
-atualizarLista.MouseButton1Click:Connect(carregarPlayers)
+connect(botaoTP.MouseButton1Click, teleportarPlayer)
+connect(atualizarLista.MouseButton1Click, carregarPlayers)
 
-Players.PlayerAdded:Connect(function()
+connect(Players.PlayerAdded, function()
     task.defer(carregarPlayers)
 end)
 
-Players.PlayerRemoving:Connect(function(jogador)
+connect(Players.PlayerRemoving, function(jogador)
     if jogadorSelecionado == jogador then
 
         jogadorSelecionado = nil
@@ -1860,7 +1872,7 @@ rodape.Size = UDim2.new(1, 0, 0, 30)
 rodape.Position = UDim2.new(0, 0, 1, -30)
 rodape.BackgroundColor3 = CORES.painel
 rodape.BorderSizePixel = 0
-rodape.Text = "PEGASUS HUB V11.4 | RightShift"
+rodape.Text = "PEGASUS HUB V12.0 | RightShift"
 rodape.TextColor3 = CORES.cinza
 rodape.Font = Enum.Font.Gotham
 rodape.TextSize = 11
@@ -1881,7 +1893,7 @@ minimizar.TextSize = 24
 minimizar.Text = "-"
 minimizar.Parent = cabecalho
 
-minimizar.MouseButton1Click:Connect(function()
+connect(minimizar.MouseButton1Click, function()
     minimizado = not minimizado
 
     menu.Visible = not minimizado
@@ -1903,7 +1915,7 @@ local arrastando = false
 local inicioMouse
 local inicioPosicao
 
-cabecalho.InputBegan:Connect(function(input)
+connect(cabecalho.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 then
 
         arrastando = true
@@ -1912,13 +1924,13 @@ cabecalho.InputBegan:Connect(function(input)
     end
 end)
 
-UserInputService.InputEnded:Connect(function(input)
+connect(UserInputService.InputEnded, function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 then
         arrastando = false
     end
 end)
 
-UserInputService.InputChanged:Connect(function(input)
+connect(UserInputService.InputChanged, function(input)
     if arrastando
         and input.UserInputType == Enum.UserInputType.MouseMovement then
 
@@ -1935,7 +1947,7 @@ end)
 -- ATALHOS
 --==================================================
 
-UserInputService.InputBegan:Connect(function(input, processado)
+connect(UserInputService.InputBegan, function(input, processado)
     if processado then return end
     if UserInputService:GetFocusedTextBox() then return end
 
@@ -1977,7 +1989,7 @@ end)
 -- LOOP PRINCIPAL DA PESCA
 --==================================================
 
-RunService.Heartbeat:Connect(function()
+connect(RunService.Heartbeat, function()
     if vendendo then return end
     if vendaManual and (not ligado or estado == "livre") then
         vendendo = true
@@ -2051,10 +2063,50 @@ task.spawn(function()
     end
 end)
 
-selecionarAba("General")
+do
+    local dashboard = criarAba("Dashboard", 1)
+    titulo(dashboard, "Session Overview")
+    local summary = descricao(dashboard, "")
+    summary.Size = UDim2.new(1,-8,0,120)
+    local settings = criarAba("Settings", 8)
+    titulo(settings, "Interface Settings")
+    local scale = Instance.new("UIScale", principal)
+    criarInput(settings, "Interface Scale (%)", 100, function(value)
+        value = math.clamp(value, 65, 150)
+        scale.Scale = value / 100
+        return value
+    end)
+    local diagnostics = criarAba("Diagnostics", 9)
+    titulo(diagnostics, "Runtime Diagnostics")
+    local report = descricao(diagnostics, "")
+    report.Size = UDim2.new(1,-8,0,110)
+    local unload = criarBotao(settings, "Unload Hub")
+    connect(unload.Activated, function() gui:Destroy() end)
+    gui.Destroying:Connect(function()
+        lifecycle.active = false
+        ligado, antiAFK, autoSell, vendaManual, autoTreasure = false, false, false, false, false
+        pcall(resetarControle)
+        pcall(pararFly)
+        speedAtivo = false
+        pcall(aplicarSpeed)
+        for _, c in ipairs(lifecycle.connections) do c:Disconnect() end
+        table.clear(lifecycle.connections)
+    end)
+    task.spawn(function()
+        while lifecycle.active and gui.Parent do
+            local elapsed = math.floor(os.clock()-lifecycle.started)
+            summary.Text = string.format("Session: %02d:%02d:%02d\nFish caught: %d\nTreasures: %d\nSales: %d | Coins: %d\nPlace ID: %s", math.floor(elapsed/3600), math.floor(elapsed/60)%60, elapsed%60, peixesCapturados, bausCapturados, vendas, totalVendido, tostring(game.PlaceId))
+            local count = 0
+            for _, c in ipairs(lifecycle.connections) do if c.Connected then count += 1 end end
+            report.Text = string.format("Tracked connections: %d\nFishing dependencies: loaded\nSale status: %s\nAFK status: %s", count, statusVenda, statusAFK)
+            task.wait(1)
+        end
+    end)
+end
+selecionarAba("Dashboard")
 
 print("======================================")
-print("PEGASUS HUB V11.4")
+print("PEGASUS HUB V12.0")
 print("Generic Voice Game")
 print("Script carregado!")
 print("K - Auto Fishing")
