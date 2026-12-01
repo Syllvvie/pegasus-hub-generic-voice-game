@@ -1,5 +1,5 @@
 --==================================================
--- PEGASUS HUB V12.2
+-- PEGASUS HUB V12.3
 -- Generic Voice Game
 --==================================================
 
@@ -3377,6 +3377,126 @@ do
     local retomandoPesca = false -- true enquanto espera para religar o Auto Fishing salvo
     monitorCompra.cancelarRetomada = function() retomandoPesca = false end
 
+    --------------------------------------------------
+    -- APRENDER COMO O JOGO ENTREGA A VARA
+    -- A vara vem do catalogo de itens (ItemDoCatalogo). Quando o jogador pega a vara
+    -- no menu, gravamos o pedido que foi pro servidor e repetimos depois do rejoin.
+    --------------------------------------------------
+    local pedidoVara = nil -- {remote = "caminho", metodo = "FireServer", args = {...}}
+    local REMOTES_VARA = {}
+    for _, r in ipairs({ReplicatedStorage:FindFirstChild("ItensPedido"), Pesca:FindFirstChild("Acao"), Pedido}) do
+        if r then REMOTES_VARA[r] = true end
+    end
+    local function temVara()
+        if pegarVara() then return true end
+        local mochila = Player:FindFirstChildOfClass("Backpack")
+        if mochila then
+            for _, item in ipairs(mochila:GetChildren()) do
+                if item:IsA("Tool") and item:GetAttribute("VaraId") ~= nil then return true end
+            end
+        end
+        return false
+    end
+    -- argumentos -> algo que cabe no JSON (Instance vira caminho)
+    local function serializar(v, nivel)
+        nivel = nivel or 0
+        local t = typeof(v)
+        if t == "string" or t == "number" or t == "boolean" then return v end
+        if t == "Instance" then return {__inst = v:GetFullName()} end
+        if t == "table" and nivel < 3 then
+            local out = {}
+            for k, x in pairs(v) do
+                local sx = serializar(x, nivel + 1)
+                if sx == nil then return nil end
+                out[tostring(k)] = sx
+            end
+            return {__tab = out}
+        end
+        return nil
+    end
+    local function desserializar(v)
+        if type(v) ~= "table" then return v end
+        if v.__inst then
+            local atual = game
+            for parte in tostring(v.__inst):gmatch("[^%.]+") do
+                if not (atual == game and parte == game.Name) then
+                    atual = atual and atual:FindFirstChild(parte)
+                end
+            end
+            return atual
+        end
+        if v.__tab then
+            local out = {}
+            for k, x in pairs(v.__tab) do out[tonumber(k) or k] = desserializar(x) end
+            return out
+        end
+        return v
+    end
+
+    local ultimaChamada
+    if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+        local original
+        local function gancho(self, ...)
+            if lifecycle.active and REMOTES_VARA[self] then
+                local metodo = getnamecallmethod()
+                if (metodo == "FireServer" or metodo == "InvokeServer")
+                    and not (type(checkcaller) == "function" and checkcaller()) then
+                    local args = table.pack(...)
+                    -- ignora consultas de rotina (ex.: Pedido:InvokeServer("Dados"))
+                    if args[1] == "Dados" then return original(self, ...) end
+                    pcall(function()
+                        ultimaChamada = {remote = self, metodo = metodo, args = args, t = os.clock(), tinhaVara = temVara()}
+                    end)
+                end
+            end
+            return original(self, ...)
+        end
+        pcall(function()
+            original = hookmetamethod(game, "__namecall", type(newcclosure) == "function" and newcclosure(gancho) or gancho)
+        end)
+    end
+    -- quando a vara aparece logo depois de um pedido (e antes nao tinha), grava esse pedido
+    task.spawn(function()
+        local tinha = temVara()
+        while lifecycle.active do
+            task.wait(0.4)
+            local agora = temVara()
+            if agora and not tinha and ultimaChamada and not ultimaChamada.tinhaVara
+                and os.clock() - ultimaChamada.t < 4 then
+                local args = {}
+                local ok = true
+                for i = 1, ultimaChamada.args.n do
+                    local sx = serializar(ultimaChamada.args[i])
+                    if sx == nil and ultimaChamada.args[i] ~= nil then ok = false; break end
+                    args[i] = sx
+                end
+                if ok then
+                    pedidoVara = {remote = ultimaChamada.remote:GetFullName(), metodo = ultimaChamada.metodo,
+                        args = args, n = ultimaChamada.args.n}
+                    print("[PEGASUS] Learned how to get the rod: " .. pedidoVara.remote .. ":" .. pedidoVara.metodo)
+                    if monitorCompra.salvarAgora then monitorCompra.salvarAgora() end
+                end
+                ultimaChamada = nil
+            end
+            tinha = agora
+        end
+    end)
+    -- repete o pedido gravado
+    monitorCompra.pedirVara = function()
+        if not pedidoVara then return false end
+        local remote = desserializar({__inst = pedidoVara.remote})
+        if not remote then return false end
+        local args = {}
+        for i = 1, pedidoVara.n or #pedidoVara.args do args[i] = desserializar(pedidoVara.args[i]) end
+        return pcall(function()
+            if pedidoVara.metodo == "InvokeServer" then
+                remote:InvokeServer(table.unpack(args, 1, pedidoVara.n or #args))
+            else
+                remote:FireServer(table.unpack(args, 1, pedidoVara.n or #args))
+            end
+        end)
+    end
+
     local function capturar()
         local loc
         if fishingLocation then loc = {fishingLocation:GetComponents()} end
@@ -3391,6 +3511,7 @@ do
             copiarVara = monitorCompra.copiarVara,
             isca = escolhaIsca, anzol = escolhaAnzol, boia = escolhaBoia,
             local_pesca = loc,
+            pedido_vara = pedidoVara,
         }
     end
 
@@ -3402,6 +3523,8 @@ do
             if pcall(writefile, ARQUIVO, texto) then ultimoSalvo = texto end
         end
     end
+
+    monitorCompra.salvarAgora = function() salvar() end
 
     local function carregar()
         if not podeArquivo then return nil end
@@ -3506,6 +3629,9 @@ do
         escolhaIsca, escolhaAnzol, escolhaBoia = cfg.isca, cfg.anzol, cfg.boia
         autoBuy = cfg.autoBuy == true
         if monitorCompra.atualizarUI then pcall(monitorCompra.atualizarUI) end
+        if type(cfg.pedido_vara) == "table" and type(cfg.pedido_vara.remote) == "string" then
+            pedidoVara = cfg.pedido_vara
+        end
         if type(cfg.local_pesca) == "table" and #cfg.local_pesca == 12 then
             fishingLocation = CFrame.new(table.unpack(cfg.local_pesca))
             labelLocalPesca.Text = "Fishing Location: Saved"
@@ -3518,6 +3644,7 @@ do
                 local inicio = os.clock()
                 local ultimoAviso = 0
                 local ultimoTeleporte = 0
+                local ultimoPedidoVara = 0
                 while lifecycle.active and retomandoPesca and not ligado do
                     local char, humanoid, root = obterPersonagem()
                     -- 1o: sai do spawn e vai pro local de pesca salvo (a vara pode so aparecer/equipar la)
@@ -3531,6 +3658,14 @@ do
                         root.CFrame = fishingLocation
                         task.wait(3)
                     end
+                    -- sem vara: pede ao servidor do mesmo jeito que o jogador pediu da ultima vez
+                    if char and humanoid and humanoid.Health > 0 and not temVara()
+                        and pedidoVara and os.clock() - ultimoPedidoVara > 8 then
+                        ultimoPedidoVara = os.clock()
+                        print("[PEGASUS] Resuming: asking the game for the rod")
+                        monitorCompra.pedirVara()
+                        task.wait(2)
+                    end
                     local mochila = Player:FindFirstChildOfClass("Backpack")
                     local temVara = pegarVara()
                     if not temVara and mochila then
@@ -3542,8 +3677,12 @@ do
                     if not char or not humanoid or not root then motivo = "waiting for character"
                     elseif humanoid.Health <= 0 then motivo = "character dead"
                     elseif not temVara then
-                        motivo = fishingLocation and "no rod in backpack yet"
-                            or "no rod in backpack yet (no fishing location saved - save one!)"
+                        if not pedidoVara then
+                            motivo = "no rod yet - pick the rod in the game menu once so the hub learns how"
+                        else
+                            motivo = "no rod yet (asked the game, waiting)"
+                        end
+                        if not fishingLocation then motivo = motivo .. " | no fishing location saved" end
                     elseif flyAtivo then motivo = "Fly is on"
                     elseif vendendo then motivo = "busy (selling/buying)"
                     end
@@ -3583,7 +3722,7 @@ end
 selecionarAba("General")
 
 print("======================================")
-print("PEGASUS HUB V12.2")
+print("PEGASUS HUB V12.3")
 print("Generic Voice Game")
 print("Script carregado!")
 print("K - Auto Fishing")
