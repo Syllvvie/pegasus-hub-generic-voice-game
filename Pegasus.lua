@@ -1,6 +1,6 @@
 
 --==================================================
--- PEGASUS HUB V12.0
+-- PEGASUS HUB V12.1
 -- Generic Voice Game
 --==================================================
 
@@ -1105,11 +1105,11 @@ local function criarAba(nome, ordem)
     return pagina
 end
 
-local abaGeneral = criarAba("General", 2)
-local abaFishing = criarAba("Fishing", 3)
-local abaPlayer = criarAba("Player", 5)
-local abaLocations = criarAba("Teleport Locations", 6)
-local abaPlayers = criarAba("Teleport Players", 7)
+local abaGeneral = criarAba("General", 1)
+local abaFishing = criarAba("Fishing", 2)
+local abaPlayer = criarAba("Player", 3)
+local abaLocations = criarAba("Teleport Locations", 4)
+local abaPlayers = criarAba("Teleport Players", 5)
 
 --==================================================
 -- COMPONENTES DA INTERFACE
@@ -1415,7 +1415,7 @@ criarInput(
 
 -- ABA FISH VIEWER (visualizacao local)
 do
-    local pagina = criarAba("Fish Index", 4)
+    local pagina = abaFishing
     titulo(pagina, "Fish Viewer")
     local busca = Instance.new("TextBox")
     busca.Size = UDim2.new(1,-5,0,32)
@@ -1872,7 +1872,7 @@ rodape.Size = UDim2.new(1, 0, 0, 30)
 rodape.Position = UDim2.new(0, 0, 1, -30)
 rodape.BackgroundColor3 = CORES.painel
 rodape.BorderSizePixel = 0
-rodape.Text = "PEGASUS HUB V12.0 | RightShift"
+rodape.Text = "PEGASUS HUB V12.1 | RightShift"
 rodape.TextColor3 = CORES.cinza
 rodape.Font = Enum.Font.Gotham
 rodape.TextSize = 11
@@ -2064,11 +2064,7 @@ task.spawn(function()
 end)
 
 do
-    local dashboard = criarAba("Dashboard", 1)
-    titulo(dashboard, "Session Overview")
-    local summary = descricao(dashboard, "")
-    summary.Size = UDim2.new(1,-8,0,120)
-    local settings = criarAba("Settings", 8)
+    local settings = criarAba("Settings", 6)
     titulo(settings, "Interface Settings")
     local scale = Instance.new("UIScale", principal)
     criarInput(settings, "Interface Scale (%)", 100, function(value)
@@ -2076,10 +2072,6 @@ do
         scale.Scale = value / 100
         return value
     end)
-    local diagnostics = criarAba("Diagnostics", 9)
-    titulo(diagnostics, "Runtime Diagnostics")
-    local report = descricao(diagnostics, "")
-    report.Size = UDim2.new(1,-8,0,110)
     local unload = criarBotao(settings, "Unload Hub")
     connect(unload.Activated, function() gui:Destroy() end)
     gui.Destroying:Connect(function()
@@ -2092,21 +2084,12 @@ do
         for _, c in ipairs(lifecycle.connections) do c:Disconnect() end
         table.clear(lifecycle.connections)
     end)
-    task.spawn(function()
-        while lifecycle.active and gui.Parent do
-            local elapsed = math.floor(os.clock()-lifecycle.started)
-            summary.Text = string.format("Session: %02d:%02d:%02d\nFish caught: %d\nTreasures: %d\nSales: %d | Coins: %d\nPlace ID: %s", math.floor(elapsed/3600), math.floor(elapsed/60)%60, elapsed%60, peixesCapturados, bausCapturados, vendas, totalVendido, tostring(game.PlaceId))
-            local count = 0
-            for _, c in ipairs(lifecycle.connections) do if c.Connected then count += 1 end end
-            report.Text = string.format("Tracked connections: %d\nFishing dependencies: loaded\nSale status: %s\nAFK status: %s", count, statusVenda, statusAFK)
-            task.wait(1)
-        end
-    end)
+
 end
-selecionarAba("Dashboard")
+selecionarAba("General")
 
 print("======================================")
-print("PEGASUS HUB V12.0")
+print("PEGASUS HUB V12.1")
 print("Generic Voice Game")
 print("Script carregado!")
 print("K - Auto Fishing")
