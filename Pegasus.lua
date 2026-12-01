@@ -3258,6 +3258,21 @@ connect(RunService.Heartbeat, function()
         resetarControle()
         estado = "livre"
 
+        -- a vara saiu da mao (respawn, area sem itens...): tenta equipar de novo a cada 3s
+        if os.clock() - (monitorCompra.ultimoReequipar or 0) > 3 then
+            monitorCompra.ultimoReequipar = os.clock()
+            local _, humanoid = obterPersonagem()
+            local mochila = Player:FindFirstChildOfClass("Backpack")
+            if humanoid and humanoid.Health > 0 and mochila then
+                for _, item in ipairs(mochila:GetChildren()) do
+                    if item:IsA("Tool") and item:GetAttribute("VaraId") ~= nil then
+                        pcall(function() humanoid:EquipTool(item) end)
+                        break
+                    end
+                end
+            end
+        end
+
         return
     end
 
@@ -3502,8 +3517,20 @@ do
             task.spawn(function()
                 local inicio = os.clock()
                 local ultimoAviso = 0
+                local ultimoTeleporte = 0
                 while lifecycle.active and retomandoPesca and not ligado do
                     local char, humanoid, root = obterPersonagem()
+                    -- 1o: sai do spawn e vai pro local de pesca salvo (a vara pode so aparecer/equipar la)
+                    if root and humanoid and humanoid.Health > 0 and fishingLocation
+                        and os.clock() - ultimoTeleporte > 20
+                        and (root.Position - fishingLocation.Position).Magnitude > 15 then
+                        ultimoTeleporte = os.clock()
+                        print("[PEGASUS] Resuming: going to the fishing spot")
+                        root.AssemblyLinearVelocity = Vector3.zero
+                        root.AssemblyAngularVelocity = Vector3.zero
+                        root.CFrame = fishingLocation
+                        task.wait(3)
+                    end
                     local mochila = Player:FindFirstChildOfClass("Backpack")
                     local temVara = pegarVara()
                     if not temVara and mochila then
@@ -3514,12 +3541,20 @@ do
                     local motivo
                     if not char or not humanoid or not root then motivo = "waiting for character"
                     elseif humanoid.Health <= 0 then motivo = "character dead"
-                    elseif not temVara then motivo = "no rod in backpack yet"
+                    elseif not temVara then
+                        motivo = fishingLocation and "no rod in backpack yet"
+                            or "no rod in backpack yet (no fishing location saved - save one!)"
                     elseif flyAtivo then motivo = "Fly is on"
                     elseif vendendo then motivo = "busy (selling/buying)"
                     end
+                    if not motivo and temVara.Parent ~= char then
+                        pcall(function() humanoid:EquipTool(temVara) end)
+                        local limiteEquip = os.clock() + 4
+                        repeat task.wait(0.2) until temVara.Parent == char or os.clock() > limiteEquip
+                        if temVara.Parent ~= char then motivo = "rod won't equip here" end
+                    end
                     if not motivo then
-                        task.wait(2)
+                        task.wait(1)
                         if not ligado and lifecycle.active then alternarPesca() end
                         if ligado then
                             print("[PEGASUS] Auto Fishing resumed")
